@@ -1,16 +1,10 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
 // Signed-in areas. Everything else (landing, onboarding, Sync) is public.
-const isProtected = createRouteMatcher([
-  "/home(.*)",
-  "/jobs(.*)",
-  "/resume(.*)",
-  "/school(.*)",
-  "/employer(.*)",
-  "/welcome(.*)",
-  "/register(.*)",
-  "/api/reports(.*)",
-]);
+// Each area is matched as itself plus its subpaths, so the public pitch
+// pages /schools and /employers stay open.
+const AREAS = ["/home", "/jobs", "/resume", "/school", "/employer", "/welcome", "/register", "/api/reports"];
+const isProtected = createRouteMatcher(AREAS.flatMap((a) => [a, `${a}/(.*)`]));
 
 export default clerkMiddleware(async (auth, req) => {
   if (isProtected(req)) await auth.protect();

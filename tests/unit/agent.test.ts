@@ -185,6 +185,20 @@ describe("numbers come from the student", () => {
     expect(ungrounded(["Raised sales by 35% across 1,200 orders."], known)).toEqual([35, 1200]);
   });
 
+  it("flags spelled-out numbers too, except one and zero", () => {
+    const known = numbersIn("cashier ako, nag-train ng 2 bagong staff, mga dalawampu't lima na orders");
+    expect(ungrounded(["Trained two new staff and handled twenty-five orders."], known)).toEqual([]);
+    expect(ungrounded(["Trained five new staff.", "One of the store's thirty cashiers."], known)).toEqual([5, 30]);
+  });
+
+  it("reads compound number words as one number", () => {
+    expect(numbersIn("two thousand five hundred pesos").has(2500)).toBe(true);
+    expect(numbersIn("isang libo't limang daan").has(1500)).toBe(true);
+    expect(numbersIn("one hundred twenty members").has(120)).toBe(true);
+    // Two counts side by side don't add up.
+    expect(numbersIn("one and two").has(3)).toBe(false);
+  });
+
   it("sends edits with made-up numbers back to Sync and keeps grounded ones", () => {
     const known = numbersIn("Store assistant ako, mga 40 customers a day");
     const made = applyEdit(base(), "edit_entry", { list: "experience", index: 0, bullets: ["Served about 40 customers a day.", "Cut restocking time by 30%."] }, { known });

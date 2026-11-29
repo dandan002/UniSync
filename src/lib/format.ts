@@ -100,10 +100,10 @@ export function until(iso: string, now = new Date()): string {
   return `In ${spell(days)} days`;
 }
 
-// "Thursday, 2 p.m."
-export function whenLabel(iso: string): string {
+// "Thursday, 2 p.m.", or with the date, "Thursday, December 4, 2 p.m."
+export function whenLabel(iso: string, withDate = false): string {
   const d = new Date(iso);
-  return `${apWeekday(d)}, ${apTime(d)}`;
+  return withDate ? `${apWeekday(d)}, ${apDate(d)}, ${apTime(d)}` : `${apWeekday(d)}, ${apTime(d)}`;
 }
 
 export function hoursLabel(n: number): string {

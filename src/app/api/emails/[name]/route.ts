@@ -43,8 +43,8 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/emails/[name]">
       .join("");
     return new NextResponse(`<!doctype html><meta charset="utf-8"><title>Email previews</title><body style="font-family:system-ui;padding:32px"><h1>Unisync emails</h1><ul>${links}</ul></body>`, { headers: { "content-type": "text/html; charset=utf-8" } });
   }
+  if (!Object.hasOwn(SAMPLES, name)) return NextResponse.json({ error: "Unknown email." }, { status: 404 });
   const make = SAMPLES[name as keyof typeof SAMPLES];
-  if (!make) return NextResponse.json({ error: "Unknown email." }, { status: 404 });
   const html = await render(make());
   return new NextResponse(html, { headers: { "content-type": "text/html; charset=utf-8" } });
 }

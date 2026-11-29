@@ -1,9 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { after } from "next/server";
 import { z } from "zod";
 import { InterviewEmail, MessageEmail, OfferEmail } from "@/lib/email/templates";
+import { mailAfter } from "@/lib/email/notify";
 import { sendEmail } from "@/lib/email/send";
 import { allowanceLabel, firstName, whenLabel } from "@/lib/format";
 import type { AppStatus } from "@/lib/types";
@@ -46,7 +46,7 @@ export async function moveApplicant(applicationId: string, status: AppStatus): P
     const res = await v.supabase.from("applications").update(patch).eq("id", applicationId);
     if (res.error) throw new Error(res.error.message);
     if (status === "offer" && app.status !== "offer") {
-      after(() =>
+      mailAfter(v, () =>
         sendEmail(app.student.email, `${v.company?.name} sent you an offer`, OfferEmail({ name: firstName(app.student.full_name), company: v.company?.name ?? "", job: app.job.title, detail: `${app.job.city} · ${allowanceLabel(app.job.allowance)}` })),
       );
     }
@@ -79,8 +79,8 @@ export async function scheduleInterview(applicationId: string, at: string, where
       .update({ status: "interview", interview_at: when.toISOString(), interview_where: where.trim().slice(0, 200), viewed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq("id", applicationId);
     if (res.error) throw new Error(res.error.message);
-    after(() =>
-      sendEmail(app.student.email, `${v.company?.name} wants to interview you`, InterviewEmail({ name: firstName(app.student.full_name), company: v.company?.name ?? "", job: app.job.title, when: whenLabel(when.toISOString()), where: where.trim() })),
+    mailAfter(v, () =>
+      sendEmail(app.student.email, `${v.company?.name} wants to interview you`, InterviewEmail({ name: firstName(app.student.full_name), company: v.company?.name ?? "", job: app.job.title, when: whenLabel(when.toISOString(), true), where: where.trim() })),
     );
     revalidatePath("/employer");
     return { ok: true, data: undefined };
@@ -99,7 +99,7 @@ export async function messageApplicant(applicationId: string, body: string): Pro
     const status = res.data as "sent" | "blocked";
     if (status === "sent") {
       const app = await loadApp(v, applicationId);
-      after(() => sendEmail(app.student.email, `Message from ${v.company?.name}`, MessageEmail({ name: firstName(app.student.full_name), company: v.company?.name ?? "", body: text })));
+      mailAfter(v, () => sendEmail(app.student.email, `Message from ${v.company?.name}`, MessageEmail({ name: firstName(app.student.full_name), company: v.company?.name ?? "", body: text })));
     }
     return { ok: true, data: { status } };
   } catch (e) {

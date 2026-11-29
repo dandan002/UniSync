@@ -39,7 +39,7 @@ export default async function HomePage() {
     if (a.viewed_at) detail += ` Viewed ${apDate(new Date(a.viewed_at))}.`;
     if (a.status === "interview" && a.interview_at) {
       status = new Date(a.interview_at) > now ? `Interview ${whenLabel(a.interview_at).split(",")[0]}` : "Interviewed";
-      detail += ` Interview ${whenLabel(a.interview_at)}${a.interview_where ? `, ${a.interview_where}` : ""}.`;
+      detail += ` Interview ${whenLabel(a.interview_at, true)}${a.interview_where ? `, ${a.interview_where}` : ""}.`;
     }
     if (a.status === "new") detail += " Most companies reply within three days.";
     if (a.status === "offer") detail = `${a.job.company.name} sent you an offer. Accept it to start your placement forms.`;
@@ -81,7 +81,7 @@ export default async function HomePage() {
       kind: "interview",
       kicker: until(upcoming.interview_at!, now),
       title: `Interview with ${upcoming.job.company.name}`,
-      sub: `${whenLabel(upcoming.interview_at!)}${upcoming.interview_where ? `, ${upcoming.interview_where}` : ""}`,
+      sub: `${whenLabel(upcoming.interview_at!, true)}${upcoming.interview_where ? `, ${upcoming.interview_where}` : ""}`,
       calendar: {
         title: `Interview with ${upcoming.job.company.name}`,
         start: upcoming.interview_at!,

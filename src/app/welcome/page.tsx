@@ -26,6 +26,13 @@ export default async function Welcome({ searchParams }: PageProps<"/welcome">) {
   if (!viewer) redirect("/");
 
   const { profile } = viewer;
+  // Arrived from a school's invite email: a student who already had an
+  // account (and no school) joins that school now. New accounts took the
+  // invite when the profile was made.
+  if (sp.join === "1" && profile.role === "student" && !profile.school_id) {
+    const joined = await viewer.supabase.rpc("accept_my_invite");
+    if (joined.error) console.error("welcome: accept_my_invite failed", joined.error.message);
+  }
   if (profile.role === "student") {
     const { data } = await viewer.supabase.from("resumes").select("student_id").eq("student_id", profile.id).maybeSingle();
     redirect(data ? "/home" : "/start");

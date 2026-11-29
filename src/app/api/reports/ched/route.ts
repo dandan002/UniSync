@@ -5,8 +5,9 @@ import { getViewer } from "@/lib/viewer";
 // CHED internship report as CSV: one row per student in the caller's school.
 function cell(v: unknown): string {
   const s = v == null ? "" : String(v);
-  // Neutralize spreadsheet formulas and quote everything.
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+  // Neutralize spreadsheet formulas (including ones hidden behind a tab or
+  // line break) and quote everything. Numbers stay numbers.
+  const safe = typeof v !== "number" && /^[=+\-@\t\r\n]/.test(s) ? `'${s}` : s;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

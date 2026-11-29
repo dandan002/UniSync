@@ -48,7 +48,9 @@ async function takeTurn(viewer: Viewer): Promise<"ok" | "burst" | "daily"> {
 
 export async function POST(req: Request) {
   if (!sameOrigin(req)) return fail(403, "Cross-site requests aren't allowed.");
-  if (!(req.headers.get("content-type") ?? "").includes("application/json")) return fail(415, "Send JSON.");
+  // The media type itself, not a parameter: "text/plain; x=application/json"
+  // would skip the CORS preflight.
+  if ((req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase() !== "application/json") return fail(415, "Send JSON.");
 
   let viewer: Viewer | null;
   try {

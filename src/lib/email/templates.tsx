@@ -290,7 +290,7 @@ export function InviteEmail(props: { school: string; role: string; inviter: stri
       preview={`${props.inviter} invited you to ${props.school} on Unisync.`}
       eyebrow="You're invited"
       title={`Join ${props.school} on Unisync.`}
-      cta={{ label: "Accept the invite", href: appUrl(`/sign-in?email=${encodeURIComponent(props.email)}`) }}
+      cta={{ label: "Accept the invite", href: appUrl(`/sign-in?email=${encodeURIComponent(props.email)}&next=${encodeURIComponent("/welcome?join=1")}`) }}
       facts={[
         { label: "Role", value: props.role.charAt(0).toUpperCase() + props.role.slice(1) },
         { label: "Invited by", value: props.inviter },

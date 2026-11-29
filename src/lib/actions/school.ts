@@ -1,9 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { after } from "next/server";
 import { InviteEmail, MoaEmail, ReminderEmail, VerifiedEmail } from "@/lib/email/templates";
-import { sendEmail } from "@/lib/email/send";
+import { mailAfter } from "@/lib/email/notify";
+import { sendEmail, sendEmails } from "@/lib/email/send";
 import { firstName } from "@/lib/format";
 import { FORM_LABELS, FORM_ORDER, type FormKey, type Role } from "@/lib/types";
 import { getViewer, type Viewer } from "@/lib/viewer";
@@ -35,12 +35,14 @@ export async function sendReminders(studentIds: string[], message?: string): Pro
       v.supabase.from("profiles").select("id, full_name, email").in("id", ids),
       v.supabase.from("student_forms").select("student_id, form_key, status").in("student_id", ids),
     ]);
-    after(async () => {
-      for (const p of people ?? []) {
-        const missing = FORM_ORDER.filter((k) => (forms ?? []).some((f) => f.student_id === p.id && f.form_key === k && f.status === "missing")).map((k) => FORM_LABELS[k as FormKey]);
-        await sendEmail(p.email, `A reminder from ${v.school?.short_name ?? "your school"}`, ReminderEmail({ name: firstName(p.full_name ?? ""), school: v.school?.name ?? "your school", message: msg, missing }));
-      }
-    });
+    mailAfter(v, () =>
+      sendEmails(
+        (people ?? []).map((p) => {
+          const missing = FORM_ORDER.filter((k) => (forms ?? []).some((f) => f.student_id === p.id && f.form_key === k && f.status === "missing")).map((k) => FORM_LABELS[k as FormKey]);
+          return { to: p.email, subject: `A reminder from ${v.school?.short_name ?? "your school"}`, react: ReminderEmail({ name: firstName(p.full_name ?? ""), school: v.school?.name ?? "your school", message: msg, missing }) };
+        }),
+      ),
+    );
     revalidatePath("/school", "layout");
     return { ok: true, data: { count: (res.data as number) ?? 0 } };
   } catch (e) {
@@ -67,12 +69,14 @@ export async function sendMoas(companyIds?: string[]): Promise<Result<{ count: n
     const targets = (before ?? []).filter((p) => p.moa_status === "none" && (!companyIds || companyIds.includes(p.company_id as string)));
     const res = await v.supabase.rpc("send_moas", companyIds ? { p_companies: companyIds.filter(isUuid) } : {});
     if (res.error) throw new Error(res.error.message);
-    after(async () => {
-      for (const t of targets) {
-        const c = t.company as unknown as { name: string; work_email: string | null } | null;
-        if (c) await sendEmail(c.work_email, `${v.school?.name ?? "A school"} sent you an MOA`, MoaEmail({ company: c.name, school: v.school?.name ?? "A school" }));
-      }
-    });
+    mailAfter(v, () =>
+      sendEmails(
+        targets.flatMap((t) => {
+          const c = t.company as unknown as { name: string; work_email: string | null } | null;
+          return c ? [{ to: c.work_email, subject: `${v.school?.name ?? "A school"} sent you an MOA`, react: MoaEmail({ company: c.name, school: v.school?.name ?? "A school" }) }] : [];
+        }),
+      ),
+    );
     revalidatePath("/school", "layout");
     return { ok: true, data: { count: targets.length } };
   } catch (e) {
@@ -120,15 +124,22 @@ export async function invitePeople(raw: string, role: Role, scope?: string): Pro
     const v = await staff(role !== "student");
     const emails = [...new Set(raw.split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)))].slice(0, 500);
     if (!emails.length) return { ok: false, error: "Add at least one email." };
+    if (v.profile.demo && emails.some((e) => !/@([a-z0-9-]+\.)*example\.(com|org|net)$/.test(e))) {
+      return { ok: false, error: "The demo school can only invite example.com addresses." };
+    }
     const res = await v.supabase.rpc("invite_people", { p_emails: emails, p_role: role, p_scope: scope?.trim() || null });
     if (res.error) throw new Error(res.error.message);
-    after(async () => {
-      for (const email of emails) {
-        await sendEmail(email, `Join ${v.school?.name ?? "your school"} on Unisync`, InviteEmail({ school: v.school?.name ?? "your school", role, inviter: v.profile.full_name || "Your school", email }));
-      }
-    });
+    // Only the addresses that got an invite: people already in a school or a
+    // company are skipped, and so are role changes (those go through People).
+    const invited = (res.data as string[] | null) ?? [];
+    if (!invited.length) return { ok: false, error: emails.length === 1 ? "That person already has an account with a school or company." : "Everyone on that list already has an account with a school or company." };
+    mailAfter(v, () =>
+      sendEmails(
+        invited.map((email) => ({ to: email, subject: `Join ${v.school?.name ?? "your school"} on Unisync`, react: InviteEmail({ school: v.school?.name ?? "your school", role, inviter: v.profile.full_name || "Your school", email }) })),
+      ),
+    );
     revalidatePath("/school/people");
-    return { ok: true, data: { count: (res.data as number) ?? emails.length } };
+    return { ok: true, data: { count: invited.length } };
   } catch (e) {
     return fail(e);
   }
@@ -152,7 +163,7 @@ export async function approveCompany(companyId: string): Promise<Result> {
     const { data: c } = await v.supabase.from("companies").select("name, work_email").eq("id", companyId).single();
     const res = await v.supabase.rpc("approve_company", { p_company: companyId });
     if (res.error) throw new Error(res.error.message);
-    if (c) after(() => sendEmail(c.work_email, `${c.name} is verified on Unisync`, VerifiedEmail({ company: c.name })));
+    if (c) mailAfter(v, () => sendEmail(c.work_email, `${c.name} is verified on Unisync`, VerifiedEmail({ company: c.name })));
     revalidatePath("/school", "layout");
     return { ok: true, data: undefined };
   } catch (e) {

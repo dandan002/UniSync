@@ -35,12 +35,18 @@ export async function runAgent(opts: {
   // what's already there. Sync's own replies don't count.
   const said = opts.history.filter((t) => t.role === "user").map((t) => t.text);
   const known = numbersIn([...said, opts.message, renderResume(resume)].join("\n"));
-  let wrote = false;
+  // Everything streamed to the student so far, so a re-issued step can
+  // take back its half-written text.
+  let shown = "";
   let edited = false;
   let badJson = 0;
+  const say = (v: string) => {
+    shown += v;
+    emit({ t: "text", v });
+  };
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    let stepWrote = false;
+    const before = shown;
     const stream = client.messages.stream(
       {
         model: AGENT_MODEL,
@@ -54,10 +60,8 @@ export async function runAgent(opts: {
       { signal, timeout: 40_000, maxRetries: 1 },
     );
     stream.on("text", (delta) => {
-      if (!stepWrote && wrote) emit({ t: "text", v: "\n\n" });
-      stepWrote = true;
-      wrote = true;
-      emit({ t: "text", v: delta });
+      if (shown === before && before) say("\n\n");
+      say(delta);
     });
 
     let msg: Anthropic.Message;
@@ -67,6 +71,11 @@ export async function runAgent(opts: {
       // With eager input streaming, a tool input that isn't JSON at all
       // rejects here. Re-issue the step once; API errors and aborts go up.
       if (err instanceof Anthropic.APIError || badJson++ >= 1) throw err;
+      if (shown !== before) {
+        emit({ t: "reset" });
+        shown = "";
+        if (before) say(before);
+      }
       continue;
     }
 
@@ -107,8 +116,8 @@ export async function runAgent(opts: {
     messages.push({ role: "user", content: results });
   }
 
-  if (!wrote) {
-    emit({ t: "text", v: edited ? "Done, I updated your resume. What should we work on next?" : "Sorry, I lost my train of thought. Could you say that again?" });
+  if (!shown) {
+    say(edited ? "Done, I updated your resume. What should we work on next?" : "Sorry, I lost my train of thought. Could you say that again?");
   }
   return resume;
 }

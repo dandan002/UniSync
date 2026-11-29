@@ -26,7 +26,7 @@ How it's guarded:
 
 - **Who and what:** signed-in students only, same-origin JSON requests only, and only on their own saved resume, which is reloaded from the database every turn. The tools can edit projects, experience, skills, summary, city and availability. They can't reach name, email, phone or job preferences.
 - **Untrusted input:** the browser's transcript is capped (24 turns, 1,200 characters per message, 64 KB per request) and replayed as plain text only, so no tool calls or thinking blocks can be forged. The resume and checklist travel as tagged data in the user turn, never in the system prompt, and the prompt tells Sync to treat them as content, not instructions. It refuses off-topic requests and prompt-injection attempts and steers back to the resume.
-- **What gets saved:** every tool input is validated, stripped of control and invisible characters, length-capped and capped in count. First-person text ("I", "my", "we", "our") is sent back to Sync to rewrite, and so is any number the student never gave (digits or number words in English or Filipino; years and dates are exempt), so a made-up "35%" can't reach the resume. The result passes the same `ResumeSchema` as manual edits before it's stored. The prompt forbids inventing facts, and summaries are written only from what the student says they want.
+- **What gets saved:** every tool input is validated, stripped of control and invisible characters, length-capped and capped in count. First-person text ("I", "my", "we", "our") is sent back to Sync to rewrite, and so is any number the student never gave, so a made-up "35%" or "trained five staff" can't reach the resume. The student's numbers count in digits or in English or Filipino words ("apat na raan" is 400); Sync's are checked in digits and English words, except "zero" and "one". Years and dates are exempt. The result passes the same `ResumeSchema` as manual edits before it's stored. The prompt forbids inventing facts, and summaries are written only from what the student says they want.
 - **Cost:** 20 messages per 10 minutes and 150 per day per student, enforced in Postgres by `take_sync_turn()` (migration `20261124090000_sync_chat_limits.sql`). Until that migration is applied, the route falls back to per-instance in-memory limits and logs a warning. Output is capped at 8,000 tokens per step.
 
 ### Privacy policy and terms
@@ -39,14 +39,15 @@ Emails (`src/lib/email`) cover resume ready, application sent, new applicant, in
 
 - **Auth:** Clerk issues session tokens with `role: authenticated` and the verified `email` claim. Supabase trusts Clerk as a third-party auth provider, so every query runs as the signed-in user under row-level security.
 - **Profiles:** `public.ensure_profile()` runs on first sign-in. It claims a matching invited or seeded profile by verified email, or creates one. A school email domain links a student to their school.
-- **Authorization:** in the database. Students see their own rows, staff see their school, supervisors see their company and its applicants. State changes (approvals, forms, hours, invites, roles, company checks) go through checked `security definer` functions in `supabase/migrations`.
+- **Authorization:** in the database. Students see their own rows, staff see their school, supervisors see their company and its applicants. Paused staff see nothing. State changes (approvals, forms, hours, invites, roles, company checks) go through checked `security definer` functions in `supabase/migrations`. Supervisors move applicants through new, reviewing, interview, offer and declined; only the student's own `accept_offer()` sets hired. Hours are capped at 12 a day. Jobs are closed, never deleted.
+- **Invites:** `invite_people()` never changes an existing account. New people join the school when they first sign in. Students who already have an account and no school join when they follow the invite link (`/welcome?join=1` calls `accept_my_invite()`). Everyone else is skipped, and role changes go through People.
 - **Uploads:** CHED form files go to the private `forms` bucket, one folder per student.
 - **Deleting:** students can delete their resume from `/resume` and start over (`delete_my_resume()` also resets the resume form). Anyone can delete their account from the account menu by typing DELETE. That removes their uploaded forms through the Storage API, then calls `delete_my_account()`, which deletes the profile and everything that cascades from it (resume, applications, forms, hours, saved jobs, notifications), and finally deletes the Clerk user. Companies with open applications get a notification, the school's activity log notes it, and when the last supervisor of a company leaves, its open jobs close. A school's only admin has to hand the role over first. Demo personas (`profiles.demo`, plus Clerk `external_id` `demo-*`) can't be deleted. Clerk session tokens stay valid for up to a minute after the user is gone, so deleted logins are kept in `private.deleted_accounts` for a day, and `ensure_profile()` won't recreate them.
 
 ## Setup
 
 1. **Supabase.** Apply `supabase/migrations/*.sql` in order, then `supabase/seed.sql` for demo data.
-2. **Connect Clerk to Supabase.** In the Supabase dashboard, go to Authentication, Sign In / Providers, Third-Party Auth, and add Clerk with your Clerk domain (for this project, `aware-dragon-9446.clerk.accounts.dev`).
+2. **Connect Clerk to Supabase.** In the Supabase dashboard, go to Authentication, Sign In / Providers, Third-Party Auth, and add Clerk with your Clerk domain (for this project, `aware-dragon-9446.clerk.accounts.dev` in development). Give each Clerk instance its own Supabase project: a development instance lets anyone sign up with `+clerk_test` addresses and the code 424242, so the production database should trust only the production instance (`clerk.unisync.dev`).
 3. **Clerk.** Under Sessions, customize the session token with:
    ```json
    { "role": "authenticated", "email": "{{user.primary_email_address}}", "name": "{{user.full_name}}" }
@@ -70,7 +71,9 @@ With `DEMO_LOGINS=on`, the sign-in page offers six personas:
 - Liza (verified employer)
 - Tess (employer in review)
 
-They're Clerk users matched by `external_id` (`demo-*`) and are signed in with short-lived sign-in tokens. An hourly `pg_cron` job (`roll-demo-interviews`) keeps demo interviews in the future by moving any that are less than a day away forward by whole weeks. Their emails use reserved `example.com` subdomains, so no mail is sent. Turn demo mode off in production.
+They're Clerk users matched by `external_id` (`demo-*`) and are signed in with short-lived sign-in tokens. An hourly `pg_cron` job (`roll-demo-interviews`) quietly keeps demo interviews in the future by moving any that are less than a day away forward by whole weeks. Their emails use reserved `example.com` subdomains, so no mail is sent.
+
+Anyone can sign in as a demo persona, so the demo is sealed off from real accounts (`profiles.demo`, `companies.demo`): real students never see demo jobs and demo students never see real ones, demo supervisors never see real applicants, the demo admin can only approve demo companies and invite `example.com` addresses, and nothing a demo persona does sends email. Turn demo mode off in production anyway once real schools are using it.
 
 ## Tests
 
