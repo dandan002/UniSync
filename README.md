@@ -46,14 +46,19 @@ Emails (`src/lib/email`) cover resume ready, application sent, new applicant, in
 
 ## Setup
 
-1. **Supabase.** Apply `supabase/migrations/*.sql` in order, then `supabase/seed.sql` for demo data.
-2. **Connect Clerk to Supabase.** In the Supabase dashboard, go to Authentication, Sign In / Providers, Third-Party Auth, and add Clerk with your Clerk domain (for this project, `aware-dragon-9446.clerk.accounts.dev` in development). Give each Clerk instance its own Supabase project: a development instance lets anyone sign up with `+clerk_test` addresses and the code 424242, so the production database should trust only the production instance (`clerk.unisync.dev`).
-3. **Clerk.** Under Sessions, customize the session token with:
+1. **Supabase.** There are two projects, one per Clerk instance:
+   - `unisync` (`rlvbxiaxbnsvyridncxu`), production, trusts only the production Clerk instance (`clerk.unisync.dev`).
+   - `unisync-dev` (`qrdasuxpnwmaodwrdptl`), for local development and tests, trusts only the development instance (`aware-dragon-9446.clerk.accounts.dev`).
+
+   Keep them apart: a development instance lets anyone sign up with `+clerk_test` addresses and the code 424242, so the production database must never trust it. Apply `supabase/migrations/*.sql` in order to both. Seed `supabase/seed.sql` (demo data) only into the dev project; its demo personas are development-instance users.
+2. **Connect Clerk to Supabase.** In each Supabase project, go to Authentication, Sign In / Providers, Third-Party Auth, and add Clerk with that project's Clerk domain.
+3. **Clerk.** On both instances, under Sessions, customize the session token with:
    ```json
-   { "role": "authenticated", "email": "{{user.primary_email_address}}", "name": "{{user.full_name}}" }
+   { "role": "authenticated", "email": "{{user.primary_email_address}}", "email_verified": "{{user.email_verified}}", "name": "{{user.full_name}}" }
    ```
+   The database only trusts an email when `email_verified` is true (`private.verified_email()`), so leaving it out stops invites, school email domains and claimed profiles from working.
    Then enable email code sign-in, plus phone code if you want SMS.
-4. **Env vars.** Copy `.env.example` to `.env.local` and fill it in. On Vercel, set the same variables.
+4. **Env vars.** Copy `.env.example` to `.env.local` and fill it in with the dev project and the development Clerk keys. On Vercel, Production uses the production project and Clerk keys; Preview and Development use the dev ones.
 5. **Run it:**
    ```bash
    npm install
