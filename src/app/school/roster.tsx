@@ -2,8 +2,9 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Avatar, Close } from "@/components/brand";
+import { useDialogFocus } from "@/components/dialog-focus";
 import { pressProps } from "@/components/motion";
 import { endorseStudents, invitePeople, remindSupervisors, sendMoas, sendReminders } from "@/lib/actions/school";
 import { hoursLabel, spell } from "@/lib/format";
@@ -21,6 +22,8 @@ export function Roster({ rows, issues, requiredHours }: { rows: Row[]; issues: I
   const [toast, setToast] = useState("");
   const [pending, start] = useTransition();
   const list = rows.filter((r) => tab === "All" || r.stage === tab);
+  // Bulk actions only reach students you can see in this tab.
+  const chosen = sel.filter((id) => list.some((r) => r.id === id));
 
   function flash(msg: string) {
     setToast(msg);
@@ -29,7 +32,12 @@ export function Roster({ rows, issues, requiredHours }: { rows: Row[]; issues: I
 
   function fix(issue: Issue) {
     start(async () => {
-      const res = issue.id === "idle" ? await sendReminders(issue.ids) : issue.id === "moa" ? await sendMoas(issue.ids) : await remindSupervisors();
+      let res;
+      try {
+        res = issue.id === "idle" ? await sendReminders(issue.ids) : issue.id === "moa" ? await sendMoas(issue.ids) : await remindSupervisors();
+      } catch {
+        return flash("We couldn't reach Unisync. Try again.");
+      }
       if (!res.ok) return flash(res.error);
       setFixed((f) => [...f, issue.id]);
       flash(issue.id === "idle" ? "Reminders sent." : issue.id === "moa" ? "MOAs sent." : "Supervisors reminded.");
@@ -82,7 +90,10 @@ export function Roster({ rows, issues, requiredHours }: { rows: Row[]; issues: I
                 aria-selected={tab === t}
                 className="relative z-[1] h-[38px] cursor-pointer border-0 bg-transparent px-3.5"
                 style={{ font: "inherit", fontSize: 14, fontWeight: 500, color: tab === t ? "var(--ink)" : "var(--muted)" }}
-                onClick={() => setTab(t)}
+                onClick={() => {
+                  setTab(t);
+                  setSel([]);
+                }}
               >
                 {tab === t ? <motion.span layoutId="tabpill" className="absolute inset-0 -z-[1] rounded-lg" style={{ background: "var(--paper)", boxShadow: "0 1px 2px rgba(30,33,64,.05)" }} transition={{ type: "spring", stiffness: 380, damping: 30 }} /> : null}
                 {t}
@@ -146,27 +157,32 @@ export function Roster({ rows, issues, requiredHours }: { rows: Row[]; issues: I
       </section>
 
       <AnimatePresence>
-        {sel.length ? (
+        {chosen.length ? (
           <motion.div
             key="bar"
             role="toolbar"
             aria-label="Bulk actions"
-            className="fixed bottom-6 left-1/2 z-30 flex items-center gap-2 rounded-lg py-2 pl-5 pr-2"
-            style={{ background: "#1E2140", color: "#fff", boxShadow: "var(--shadow)" }}
+            className="fixed bottom-6 left-1/2 z-30 flex flex-wrap items-center gap-2 rounded-lg py-2 pl-5 pr-2"
+            style={{ background: "#1E2140", color: "#fff", boxShadow: "var(--shadow)", width: "max-content", maxWidth: "calc(100vw - 32px)" }}
             initial={{ opacity: 0, x: "-50%", y: 30 }}
             animate={{ opacity: 1, x: "-50%", y: 0 }}
             exit={{ opacity: 0, x: "-50%", y: 30 }}
             transition={{ type: "spring", stiffness: 340, damping: 22 }}
           >
             <span className="pr-2" style={{ fontSize: 15, fontWeight: 500 }}>
-              {spell(sel.length, true)} selected
+              {spell(chosen.length, true)} selected
             </span>
             <button
               className="btn btn-sm"
               disabled={pending}
               onClick={() =>
                 start(async () => {
-                  const res = await sendReminders(sel);
+                  let res;
+                  try {
+                    res = await sendReminders(chosen);
+                  } catch {
+                    return flash("We couldn't send reminders. Try again.");
+                  }
                   flash(res.ok ? `Reminder sent to ${spell(res.data.count)} ${res.data.count === 1 ? "student" : "students"}.` : res.error);
                   if (res.ok) setSel([]);
                 })
@@ -179,7 +195,12 @@ export function Roster({ rows, issues, requiredHours }: { rows: Row[]; issues: I
               disabled={pending}
               onClick={() =>
                 start(async () => {
-                  const res = await endorseStudents(sel);
+                  let res;
+                  try {
+                    res = await endorseStudents(chosen);
+                  } catch {
+                    return flash("We couldn't endorse those students. Try again.");
+                  }
                   flash(res.ok ? `Endorsed ${spell(res.data.count)} ${res.data.count === 1 ? "student" : "students"}.` : res.error);
                   if (res.ok) {
                     setSel([]);
@@ -215,6 +236,8 @@ export function SchoolActions() {
   const [emails, setEmails] = useState("");
   const [msg, setMsg] = useState("");
   const [pending, start] = useTransition();
+  const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box, open, () => !pending && setOpen(false));
   return (
     <>
       <motion.button className="btn btn-sm" {...pressProps} onClick={() => setOpen(true)}>
@@ -227,7 +250,7 @@ export function SchoolActions() {
         {open ? (
           <>
             <motion.button key="s" className="scrim" aria-label="Close" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setOpen(false)} />
-            <motion.div key="d" role="dialog" aria-modal="true" aria-labelledby="add-h" className="dialog" style={{ transform: "none" }} initial={{ opacity: 0, scale: 0.94, x: "-50%", y: "-46%" }} animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }} exit={{ opacity: 0, x: "-50%", y: "-48%" }}>
+            <motion.div key="d" ref={box} role="dialog" aria-modal="true" aria-labelledby="add-h" className="dialog" style={{ transform: "none" }} initial={{ opacity: 0, scale: 0.94, x: "-50%", y: "-46%" }} animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }} exit={{ opacity: 0, x: "-50%", y: "-48%" }}>
               <div className="flex items-start justify-between">
                 <h2 id="add-h" className="display m-0" style={{ fontSize: 24 }}>
                   Add students
@@ -257,7 +280,12 @@ export function SchoolActions() {
                   disabled={pending}
                   onClick={() =>
                     start(async () => {
-                      const res = await invitePeople(emails, "student");
+                      let res;
+                      try {
+                        res = await invitePeople(emails, "student");
+                      } catch {
+                        return setMsg("We couldn't send the invites. Check your connection and try again.");
+                      }
                       setMsg(res.ok ? `Invited ${spell(res.data.count)} ${res.data.count === 1 ? "student" : "students"}.` : res.error);
                       if (res.ok) {
                         setEmails("");

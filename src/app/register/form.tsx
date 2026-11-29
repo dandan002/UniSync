@@ -22,7 +22,12 @@ export function RegisterForm({ email }: { email: string }) {
         e.preventDefault();
         setErr("");
         start(async () => {
-          const res = await registerCompany(f);
+          let res;
+          try {
+            res = await registerCompany(f);
+          } catch {
+            return setErr("We couldn't reach Unisync. Check your connection and try again.");
+          }
           if (!res.ok) return setErr(res.error);
           router.push("/employer");
         });

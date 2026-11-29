@@ -17,13 +17,27 @@ export function FormCell({ studentId, formKey, status, path }: { studentId: stri
         <button
           className="link-btn"
           style={{ height: 32, color: "var(--accent)", fontWeight: 500 }}
-          onClick={() =>
+          onClick={() => {
+            setErr("");
+            // Open the tab during the click, so Safari doesn't block it as a
+            // pop-up, then point it at the file once the link is ready.
+            const tab = window.open("", "_blank");
+            if (tab) tab.opener = null;
             start(async () => {
-              const res = await formFileUrl(path);
-              if (res.ok) window.open(res.data.url, "_blank", "noopener");
-              else setErr(res.error);
-            })
-          }
+              try {
+                const res = await formFileUrl(path);
+                if (res.ok) {
+                  if (tab) tab.location.href = res.data.url;
+                  else window.location.assign(res.data.url);
+                  return;
+                }
+                setErr(res.error);
+              } catch {
+                setErr("Couldn't open the file. Try again.");
+              }
+              tab?.close();
+            });
+          }}
         >
           View
         </button>
@@ -36,8 +50,12 @@ export function FormCell({ studentId, formKey, status, path }: { studentId: stri
         disabled={pending}
         onClick={() =>
           start(async () => {
-            const res = await reviewForm(studentId, formKey, true);
-            if (!res.ok) setErr(res.error);
+            try {
+              const res = await reviewForm(studentId, formKey, true);
+              if (!res.ok) setErr(res.error);
+            } catch {
+              setErr("Couldn't approve it. Try again.");
+            }
             router.refresh();
           })
         }

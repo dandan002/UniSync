@@ -2,8 +2,9 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Avatar, Close } from "@/components/brand";
+import { useDialogFocus } from "@/components/dialog-focus";
 import { pressProps } from "@/components/motion";
 import { approveCompany, invitePeople, setMember } from "@/lib/actions/school";
 import { spell } from "@/lib/format";
@@ -103,13 +104,22 @@ export function PeopleTabs({ isAdmin, people, companies, audit, emailDomain }: {
                               className="field"
                               style={{ height: 40, borderRadius: 12, width: "auto" }}
                               defaultValue={p.role}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const el = e.currentTarget;
+                                const role = el.value as Role;
                                 start(async () => {
-                                  const res = await setMember(p.id, { role: e.target.value as Role });
-                                  flash(res.ok ? `${p.name} is now ${e.target.value === "admin" ? "an admin" : `a ${e.target.value}`}.` : res.error);
+                                  let res;
+                                  try {
+                                    res = await setMember(p.id, { role });
+                                  } catch {
+                                    res = { ok: false as const, error: "Couldn't change the role. Try again." };
+                                  }
+                                  // Didn't go through: show the role they still have.
+                                  if (!res.ok) el.value = p.role;
+                                  flash(res.ok ? `${p.name} is now ${role === "admin" ? "an admin" : `a ${role}`}.` : res.error);
                                   router.refresh();
-                                })
-                              }
+                                });
+                              }}
                             >
                               <option value="student">Student</option>
                               <option value="coordinator">Coordinator</option>
@@ -131,7 +141,12 @@ export function PeopleTabs({ isAdmin, people, companies, audit, emailDomain }: {
                             disabled={pending}
                             onClick={() =>
                               start(async () => {
-                                const res = await setMember(p.id, { status: p.status === "Paused" ? "active" : "paused" });
+                                let res;
+                                try {
+                                  res = await setMember(p.id, { status: p.status === "Paused" ? "active" : "paused" });
+                                } catch {
+                                  res = { ok: false as const, error: "Couldn't update that person. Try again." };
+                                }
                                 flash(res.ok ? `${p.name} ${p.status === "Paused" ? "reactivated" : "paused"}.` : res.error);
                                 router.refresh();
                               })
@@ -189,7 +204,12 @@ export function PeopleTabs({ isAdmin, people, companies, audit, emailDomain }: {
                           disabled={pending}
                           onClick={() =>
                             start(async () => {
-                              const res = await approveCompany(c.id);
+                              let res;
+                              try {
+                                res = await approveCompany(c.id);
+                              } catch {
+                                res = { ok: false as const, error: "Couldn't approve the company. Try again." };
+                              }
                               if (res.ok) setApproved((a) => [...a, c.id]);
                               flash(res.ok ? `${c.name} is verified. Its jobs are live.` : res.error);
                               router.refresh();
@@ -250,10 +270,12 @@ function InviteDialog({ isAdmin, emailDomain, onClose, onDone }: { isAdmin: bool
   const [scope, setScope] = useState("");
   const [err, setErr] = useState("");
   const [pending, start] = useTransition();
+  const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box, true, () => !pending && onClose());
   return (
     <>
       <motion.button key="s" className="scrim" aria-label="Close invite" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
-      <motion.div key="d" role="dialog" aria-modal="true" aria-labelledby="inv-h" className="dialog" style={{ transform: "none" }} initial={{ opacity: 0, scale: 0.94, x: "-50%", y: "-46%" }} animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }} exit={{ opacity: 0, x: "-50%", y: "-48%" }} transition={{ type: "spring", stiffness: 320, damping: 24 }}>
+      <motion.div key="d" ref={box} role="dialog" aria-modal="true" aria-labelledby="inv-h" className="dialog" style={{ transform: "none" }} initial={{ opacity: 0, scale: 0.94, x: "-50%", y: "-46%" }} animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }} exit={{ opacity: 0, x: "-50%", y: "-48%" }} transition={{ type: "spring", stiffness: 320, damping: 24 }}>
         <div className="flex items-start justify-between">
           <h2 id="inv-h" className="display m-0" style={{ fontSize: 24 }}>
             Invite people
@@ -298,7 +320,12 @@ function InviteDialog({ isAdmin, emailDomain, onClose, onDone }: { isAdmin: bool
             disabled={pending}
             onClick={() =>
               start(async () => {
-                const res = await invitePeople(emails, role, scope);
+                let res;
+                try {
+                  res = await invitePeople(emails, role, scope);
+                } catch {
+                  return setErr("We couldn't send the invites. Check your connection and try again.");
+                }
                 if (!res.ok) return setErr(res.error);
                 onDone(`Invited ${spell(res.data.count)} ${res.data.count === 1 ? "person" : "people"}.`);
                 onClose();

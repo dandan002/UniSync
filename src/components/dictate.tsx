@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Recognition = {
   lang: string;
@@ -22,6 +22,28 @@ export function Dictate({ lang, onText, compact = false }: { lang: string; onTex
   });
   const [on, setOn] = useState(false);
   const rec = useRef<Recognition | null>(null);
+  // The latest handler, so a result that arrives late doesn't use stale state.
+  const handler = useRef(onText);
+  useEffect(() => {
+    handler.current = onText;
+  }, [onText]);
+  // Stop listening when the question changes or the page goes away.
+  useEffect(
+    () => () => {
+      const r = rec.current;
+      rec.current = null;
+      if (r) {
+        r.onresult = null;
+        r.onend = null;
+        try {
+          r.stop();
+        } catch {
+          // already stopped
+        }
+      }
+    },
+    [],
+  );
   if (!supported) return null;
   const label = on ? "Listening… tap to stop" : "Record a voice note";
   return (
@@ -46,9 +68,12 @@ export function Dictate({ lang, onText, compact = false }: { lang: string; onTex
           const t = Array.from(e.results)
             .map((x) => x[0]?.transcript ?? "")
             .join(" ");
-          if (t.trim()) onText(t.trim());
+          if (t.trim()) handler.current(t.trim());
         };
-        r.onend = () => setOn(false);
+        r.onend = () => {
+          if (rec.current === r) rec.current = null;
+          setOn(false);
+        };
         rec.current = r;
         setOn(true);
         r.start();

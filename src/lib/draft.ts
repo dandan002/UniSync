@@ -26,10 +26,10 @@ export function saveDraft(d: Draft) {
 export function clearDraft() {
   try {
     window.localStorage.removeItem(KEY);
-    window.localStorage.removeItem(PENDING_SAVE_KEY);
   } catch {
     // ignore
   }
+  clearPendingSave();
 }
 
 export function hasDraft(d: Draft): boolean {
@@ -37,31 +37,43 @@ export function hasDraft(d: Draft): boolean {
 }
 
 // Set when the student submits their sign-in code: "save the draft as soon
-// as I'm signed in". Survives a reload during sign-in. Expires so an old
-// draft never overwrites a resume later.
-const PENDING_SAVE_KEY = "unisync:pending-save:v1";
+// as I'm signed in". Survives a reload during sign-in. Holds the email or
+// phone the code went to, so the draft only saves itself into that account,
+// never into someone else's on a shared computer. Expires so an old draft
+// never overwrites a resume later.
+const PENDING_SAVE_KEY = "unisync:pending-save:v2";
 const PENDING_SAVE_MS = 10 * 60_000;
 
-export function markPendingSave() {
+export type PendingSave = { at: number; id: string; channel: "email" | "phone" };
+
+export function markPendingSave(id: string, channel: "email" | "phone") {
   try {
-    window.localStorage.setItem(PENDING_SAVE_KEY, String(Date.now()));
+    window.localStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({ at: Date.now(), id: id.trim().toLowerCase(), channel }));
   } catch {
     // ignore
   }
 }
 
-export function hasPendingSave(): boolean {
+export function pendingSave(): PendingSave | null {
   try {
-    const at = Number(window.localStorage.getItem(PENDING_SAVE_KEY));
-    return at > 0 && Date.now() - at < PENDING_SAVE_MS;
+    const raw = window.localStorage.getItem(PENDING_SAVE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<PendingSave>;
+    if (typeof p.at !== "number" || typeof p.id !== "string" || !p.id || (p.channel !== "email" && p.channel !== "phone")) return null;
+    return Date.now() - p.at < PENDING_SAVE_MS ? (p as PendingSave) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function hasPendingSave(): boolean {
+  return pendingSave() !== null;
 }
 
 export function clearPendingSave() {
   try {
     window.localStorage.removeItem(PENDING_SAVE_KEY);
+    window.localStorage.removeItem("unisync:pending-save:v1");
   } catch {
     // ignore
   }
@@ -81,8 +93,10 @@ export function forgetChat(studentId: string) {
   }
 }
 
-// On sign-out, so the next person on a shared computer doesn't see the chat.
+// On sign-out, so the next person on a shared computer doesn't see the chat
+// or the onboarding answers.
 export function clearChats() {
+  clearDraft();
   try {
     const keys: string[] = [];
     for (let i = 0; i < window.localStorage.length; i++) {

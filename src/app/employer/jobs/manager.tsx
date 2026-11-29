@@ -56,6 +56,7 @@ export function JobsManager({ jobs, startNew, editId, defaultCity }: { jobs: Row
   const editing = jobs.find((j) => j.id === editId);
   const [form, setForm] = useState<Record<string, string> | null>(editing ? toForm(editing) : startNew ? { ...EMPTY, city: defaultCity } : null);
   const [err, setErr] = useState("");
+  const [listErr, setListErr] = useState("");
   const [pending, start] = useTransition();
   const set = (k: string, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
 
@@ -81,7 +82,12 @@ export function JobsManager({ jobs, startNew, editId, defaultCity }: { jobs: Row
               e.preventDefault();
               setErr("");
               start(async () => {
-                const res = await saveJob(form);
+                let res;
+                try {
+                  res = await saveJob(form);
+                } catch {
+                  return setErr("We couldn't save the job. Check your connection and try again.");
+                }
                 if (!res.ok) return setErr(res.error);
                 setForm(null);
                 router.push(`/employer?job=${res.data.id}`);
@@ -139,6 +145,11 @@ export function JobsManager({ jobs, startNew, editId, defaultCity }: { jobs: Row
         ) : null}
       </AnimatePresence>
 
+      {listErr ? (
+        <p role="alert" className="m-0" style={{ fontSize: 14, color: "var(--lilac-ink)" }}>
+          {listErr}
+        </p>
+      ) : null}
       <section className="card overflow-x-auto">
         <table className="table" style={{ minWidth: 760 }}>
           <thead>
@@ -173,7 +184,18 @@ export function JobsManager({ jobs, startNew, editId, defaultCity }: { jobs: Row
                     className="link-btn"
                     style={{ height: 36, fontWeight: 500 }}
                     disabled={pending}
-                    onClick={() => start(async () => void (await setJobStatus(j.id, j.status === "open" ? "closed" : "open"), router.refresh()))}
+                    onClick={() => {
+                      setListErr("");
+                      start(async () => {
+                        try {
+                          const res = await setJobStatus(j.id, j.status === "open" ? "closed" : "open");
+                          if (!res.ok) return setListErr(res.error);
+                        } catch {
+                          return setListErr("We couldn't update that job. Check your connection and try again.");
+                        }
+                        router.refresh();
+                      });
+                    }}
                   >
                     {j.status === "open" ? "Close" : "Reopen"}
                   </button>

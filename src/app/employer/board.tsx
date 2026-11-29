@@ -3,8 +3,9 @@
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Avatar, Close } from "@/components/brand";
+import { useDialogFocus } from "@/components/dialog-focus";
 import { pressProps } from "@/components/motion";
 import { approveHours, markViewed, messageApplicant, moveApplicant, scheduleInterview } from "@/lib/actions/employer";
 import { spell, whenLabel } from "@/lib/format";
@@ -193,16 +194,13 @@ function Drawer({ c, avatar, onClose, onMove, onDone }: { c: Candidate; avatar: 
   const [err, setErr] = useState("");
   const [pending, start] = useTransition();
 
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
+  const drawer = useRef<HTMLElement>(null);
+  useDialogFocus(drawer, true, onClose);
 
   return (
     <>
       <motion.button className="scrim" aria-label="Close profile" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
-      <motion.aside className="drawer" style={{ width: "min(500px, calc(100% - 24px))" }} role="dialog" aria-modal="true" aria-labelledby="dr-h" initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 60, opacity: 0 }} transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}>
+      <motion.aside ref={drawer} className="drawer" style={{ width: "min(500px, calc(100% - 24px))" }} role="dialog" aria-modal="true" aria-labelledby="dr-h" initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 60, opacity: 0 }} transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}>
         <div className="flex flex-1 flex-col gap-6 overflow-auto p-8">
           <div className="flex items-start justify-between">
             <Avatar name={c.name} size={64} bg={avatar[0]} fg={avatar[1]} />
@@ -268,7 +266,12 @@ function Drawer({ c, avatar, onClose, onMove, onDone }: { c: Candidate; avatar: 
                 e.preventDefault();
                 setErr("");
                 start(async () => {
-                  const res = await scheduleInterview(c.id, new Date(at).toISOString(), where);
+                  let res;
+                  try {
+                    res = await scheduleInterview(c.id, new Date(at).toISOString(), where);
+                  } catch {
+                    return setErr("We couldn't send the invite. Check your connection and try again.");
+                  }
                   if (!res.ok) return setErr(res.error);
                   onDone(`Interview invite sent to ${c.name}.`);
                   onClose();
@@ -296,7 +299,12 @@ function Drawer({ c, avatar, onClose, onMove, onDone }: { c: Candidate; avatar: 
                 e.preventDefault();
                 setErr("");
                 start(async () => {
-                  const res = await messageApplicant(c.id, body);
+                  let res;
+                  try {
+                    res = await messageApplicant(c.id, body);
+                  } catch {
+                    return setErr("We couldn't send the message. Check your connection and try again.");
+                  }
                   if (!res.ok) return setErr(res.error);
                   if (res.data.status === "blocked") {
                     setErr("We blocked this message. Unisync doesn't allow asking students for money, deposits or fees.");

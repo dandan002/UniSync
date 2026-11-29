@@ -1,7 +1,8 @@
 "use client";
 
 import { motion } from "motion/react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { useDialogFocus } from "@/components/dialog-focus";
 
 // Confirmation for destructive actions. With a phrase, the confirm button
 // stays off until the person types it.
@@ -29,11 +30,8 @@ export function ConfirmDialog({
   const [error, setError] = useState("");
   const ready = !phrase || typed.trim().toUpperCase() === phrase;
 
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [busy, onClose]);
+  const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box, true, () => !busy && onClose());
 
   async function confirm() {
     if (!ready || busy) return;
@@ -50,6 +48,7 @@ export function ConfirmDialog({
     <>
       <motion.button type="button" aria-label="Close" className="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => !busy && onClose()} />
       <motion.div
+        ref={box}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}

@@ -3,7 +3,7 @@
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Mark } from "@/components/brand";
 import { ConfirmDialog } from "@/components/confirm";
 import { FormUpload } from "@/components/form-upload";
@@ -91,8 +91,20 @@ export function ResumeEditor({
                 className="relative z-[1] h-[38px] flex-1 cursor-pointer border-0 bg-transparent"
                 style={{ font: "inherit", fontSize: 14, fontWeight: 500, color: tpl === t.id ? "var(--ink)" : "var(--muted)" }}
                 onClick={() => {
+                  if (t.id === tpl) return;
+                  const prev = tpl;
                   setTpl(t.id);
-                  start(async () => void (await setTemplate(t.id)));
+                  setError("");
+                  start(async () => {
+                    try {
+                      const res = await setTemplate(t.id);
+                      if (res.ok) return;
+                      setError(res.error);
+                    } catch {
+                      setError("We couldn't switch templates. Check your connection and try again.");
+                    }
+                    setTpl(prev);
+                  });
                 }}
               >
                 {t.name}
@@ -131,13 +143,20 @@ export function ResumeEditor({
             ) : (
               <HoldToApprove
                 onDone={async () => {
-                  const res = await approveResume();
-                  if (!res.ok) {
-                    setError(res.error);
-                    return;
+                  setError("");
+                  try {
+                    const res = await approveResume();
+                    if (!res.ok) {
+                      setError(res.error);
+                      return false;
+                    }
+                  } catch {
+                    setError("We couldn't approve your resume. Check your connection and try again.");
+                    return false;
                   }
                   setApproved(true);
                   router.refresh();
+                  return true;
                 }}
               />
             )}
@@ -183,28 +202,48 @@ export function ResumeEditor({
   );
 }
 
-// Press and hold for one second. Keyboard: hold Space or Enter, or press twice.
-function HoldToApprove({ onDone }: { onDone: () => void | Promise<void> }) {
+// Press and hold for one second. Keyboard: hold Space or Enter. Or click
+// twice within three seconds, for screen readers, voice control and switches.
+function HoldToApprove({ onDone }: { onDone: () => Promise<boolean> }) {
   const progress = useMotionValue(0);
   const scaleX = useTransform(progress, (v) => v);
   const anim = useRef<ReturnType<typeof animate> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [armed, setArmed] = useState(false);
   const fired = useRef(false);
+  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (armTimer.current) clearTimeout(armTimer.current);
+  }, []);
+
+  async function approve() {
+    if (fired.current) return;
+    fired.current = true;
+    if (armTimer.current) clearTimeout(armTimer.current);
+    setArmed(false);
+    setBusy(true);
+    let ok = false;
+    try {
+      ok = await onDone();
+    } finally {
+      setBusy(false);
+      // Didn't go through: let the student try again.
+      if (!ok) {
+        fired.current = false;
+        anim.current?.stop();
+        progress.set(0);
+      }
+    }
+  }
 
   function begin() {
-    if (busy) return;
-    fired.current = false;
+    if (busy || fired.current) return;
     anim.current?.stop();
     anim.current = animate(progress, 1, {
       duration: 1 * (1 - progress.get()),
       ease: "linear",
-      onComplete: async () => {
-        if (fired.current) return;
-        fired.current = true;
-        setBusy(true);
-        await onDone();
-        setBusy(false);
-      },
+      onComplete: () => void approve(),
     });
   }
   function cancel() {
@@ -212,29 +251,45 @@ function HoldToApprove({ onDone }: { onDone: () => void | Promise<void> }) {
     anim.current?.stop();
     anim.current = animate(progress, 0, { duration: 0.25 });
   }
+  function click() {
+    if (busy || fired.current) return;
+    if (armed) {
+      void approve();
+      return;
+    }
+    setArmed(true);
+    armTimer.current = setTimeout(() => setArmed(false), 3000);
+  }
 
   return (
-    <motion.button
-      className="btn btn-p"
-      style={{ minWidth: 240, height: 48, userSelect: "none", touchAction: "none" }}
-      onPointerDown={begin}
-      onPointerUp={cancel}
-      onPointerLeave={cancel}
-      onKeyDown={(e) => {
-        if ((e.key === " " || e.key === "Enter") && !e.repeat) {
-          e.preventDefault();
-          begin();
-        }
-      }}
-      onKeyUp={(e) => {
-        if (e.key === " " || e.key === "Enter") cancel();
-      }}
-      {...pressProps}
-      aria-label="Hold to approve your resume"
-    >
-      <motion.span aria-hidden="true" className="absolute inset-0" style={{ background: "var(--primary-hover)", transformOrigin: "left", scaleX }} />
-      <span className="relative">{busy ? "Approving…" : "Hold to approve"}</span>
-    </motion.button>
+    <>
+      <motion.button
+        className="btn btn-p"
+        style={{ minWidth: 240, height: 48, userSelect: "none", touchAction: "none" }}
+        onPointerDown={begin}
+        onPointerUp={cancel}
+        onPointerLeave={cancel}
+        onClick={click}
+        onKeyDown={(e) => {
+          if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+            e.preventDefault();
+            begin();
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === " " || e.key === "Enter") cancel();
+        }}
+        {...pressProps}
+        aria-label="Hold to approve your resume, or click twice"
+        disabled={busy}
+      >
+        <motion.span aria-hidden="true" className="absolute inset-0" style={{ background: "var(--primary-hover)", transformOrigin: "left", scaleX }} />
+        <span className="relative">{busy ? "Approving…" : armed ? "Click again to approve" : "Hold to approve"}</span>
+      </motion.button>
+      <span className="sr-only" aria-live="polite">
+        {armed ? "Click again to approve your resume." : ""}
+      </span>
+    </>
   );
 }
 
@@ -249,11 +304,11 @@ function Editor({ data, onSave, onCancel }: { data: ResumeData; onSave: (d: Resu
     const list = d[key];
     const update = (i: number, patch: Partial<ResumeItem>) => set({ [key]: list.map((it, j) => (j === i ? { ...it, ...patch } : it)) } as Partial<ResumeData>);
     return (
-      <fieldset className="card flex flex-col gap-4 p-5" style={{ border: "1px solid var(--line)" }}>
+      <fieldset className="card flex min-w-0 flex-col gap-4 p-5" style={{ border: "1px solid var(--line)" }}>
         <legend className="eyebrow px-1">{key === "projects" ? "Projects" : "Experience"}</legend>
         {list.map((it, i) => (
           <div key={i} className="flex flex-col gap-2" style={{ borderBottom: i < list.length - 1 ? "1px solid var(--line-3)" : 0, paddingBottom: 12 }}>
-            <div className="grid gap-2" style={{ gridTemplateColumns: key === "experience" ? "140px 1fr 120px" : "1fr 120px" }}>
+            <div className={`grid grid-cols-1 gap-2 ${key === "experience" ? "min-[480px]:grid-cols-[140px_1fr_120px]" : "min-[480px]:grid-cols-[1fr_120px]"}`}>
               {key === "experience" ? (
                 <select className="field" aria-label="Section" value={it.section ?? "Work"} onChange={(e) => update(i, { section: e.target.value as ResumeItem["section"] })}>
                   {["Leadership", "Work", "Volunteer", "Activities"].map((s) => (
@@ -305,9 +360,13 @@ function Editor({ data, onSave, onCancel }: { data: ResumeData; onSave: (d: Resu
           experience: tidy(d.experience),
           skills: skills.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 20),
         };
-        const err = await onSave(next);
-        setBusy(false);
-        setError(err);
+        try {
+          setError(await onSave(next));
+        } catch {
+          setError("We couldn't save your changes. Check your connection and try again.");
+        } finally {
+          setBusy(false);
+        }
       }}
     >
       <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))" }}>

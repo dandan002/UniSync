@@ -2,8 +2,9 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Close, CompanyMark, Verified } from "@/components/brand";
+import { useDialogFocus } from "@/components/dialog-focus";
 import { pressProps } from "@/components/motion";
 import { applyToJob, toggleSavedJob } from "@/lib/actions/student";
 import { ago, allowanceLabel, spell } from "@/lib/format";
@@ -47,10 +48,17 @@ export function JobsBoard({ jobs: initial, initialOpen, approved }: { jobs: JobV
   const [jobs, setJobs] = useState(initial);
   const [filter, setFilter] = useState<Filter>("All");
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState(initialOpen);
+  const [open, setOpenId] = useState(initialOpen);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
-  const [pending, start] = useTransition();
+  // Separate, so saving a job doesn't show "Sending…" on Apply.
+  const [applying, startApply] = useTransition();
+  const [, startSave] = useTransition();
+  // One job's error doesn't follow you to the next.
+  const setOpen = (id: string) => {
+    setOpenId(id);
+    setError("");
+  };
 
   const [seen, setSeen] = useState(initial);
   if (seen !== initial) {
@@ -63,12 +71,8 @@ export function JobsBoard({ jobs: initial, initialOpen, approved }: { jobs: JobV
     const t = setTimeout(() => setToast(""), 3200);
     return () => clearTimeout(t);
   }, [toast]);
-  useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen("");
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [open]);
+  const drawer = useRef<HTMLElement>(null);
+  useDialogFocus(drawer, !!open, () => setOpenId(""));
 
   const list = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -79,8 +83,14 @@ export function JobsBoard({ jobs: initial, initialOpen, approved }: { jobs: JobV
 
   function apply(job: JobView) {
     setError("");
-    start(async () => {
-      const res = await applyToJob(job.id);
+    startApply(async () => {
+      let res;
+      try {
+        res = await applyToJob(job.id);
+      } catch {
+        setError("We couldn't send that. Check your connection and try again.");
+        return;
+      }
       if (!res.ok) {
         setError(res.error);
         return;
@@ -93,9 +103,14 @@ export function JobsBoard({ jobs: initial, initialOpen, approved }: { jobs: JobV
   function save(job: JobView) {
     const next = !job.saved;
     setJobs((all) => all.map((j) => (j.id === job.id ? { ...j, saved: next } : j)));
-    start(async () => {
-      const res = await toggleSavedJob(job.id, next);
-      if (!res.ok) setJobs((all) => all.map((j) => (j.id === job.id ? { ...j, saved: !next } : j)));
+    startSave(async () => {
+      const undo = () => setJobs((all) => all.map((j) => (j.id === job.id ? { ...j, saved: !next } : j)));
+      try {
+        const res = await toggleSavedJob(job.id, next);
+        if (!res.ok) undo();
+      } catch {
+        undo();
+      }
     });
   }
 
@@ -180,7 +195,8 @@ export function JobsBoard({ jobs: initial, initialOpen, approved }: { jobs: JobV
                 <span style={{ fontSize: 15, color: "var(--muted)", lineHeight: 1.5 }}>{j.teaser}</span>
                 <span className="mt-auto flex w-full items-center justify-between" style={{ fontSize: 14 }}>
                   <span style={{ fontWeight: 500 }}>{allowanceLabel(j.allowance)}</span>
-                  <span style={{ fontWeight: 500, color: j.applied || j.partner ? "var(--accent)" : "var(--muted)" }}>
+                  {/* "Posted two minutes ago" can tick over between server and browser. */}
+                  <span suppressHydrationWarning style={{ fontWeight: 500, color: j.applied || j.partner ? "var(--accent)" : "var(--muted)" }}>
                     {j.applied ? "Applied" : j.partner ? "School partner" : `Posted ${ago(j.created_at).toLowerCase()}`}
                   </span>
                 </span>
@@ -201,6 +217,7 @@ export function JobsBoard({ jobs: initial, initialOpen, approved }: { jobs: JobV
             <motion.button key="scrim" className="scrim" aria-label="Close job" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setOpen("")} />
             <motion.article
               key="drawer"
+              ref={drawer}
               className="drawer"
               role="dialog"
               aria-modal="true"
@@ -270,8 +287,8 @@ export function JobsBoard({ jobs: initial, initialOpen, approved }: { jobs: JobV
                       Applied. View status
                     </Link>
                   ) : (
-                    <motion.button className="btn btn-p flex-1" {...pressProps} disabled={pending} onClick={() => apply(d)}>
-                      {pending ? "Sending…" : "Apply"}
+                    <motion.button className="btn btn-p flex-1" {...pressProps} disabled={applying} onClick={() => apply(d)}>
+                      {applying ? "Sending…" : "Apply"}
                     </motion.button>
                   )}
                   <button className="btn" aria-pressed={d.saved} onClick={() => save(d)}>

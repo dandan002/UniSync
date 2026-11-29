@@ -18,6 +18,22 @@ export type Hero =
   | { kind: "interning"; kicker: string; title: string; sub: string; pct: number }
   | { kind: "resume" | "apply"; kicker: string; title: string; sub: string };
 
+// Calendar text: backslashes, commas, semicolons and line breaks are escaped
+// so a location like "Room 2, 3F; Bldg A" can't break the file or add fields.
+function icsText(v: string): string {
+  return v.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n");
+}
+
+// Built on tap, not during render, since it stamps the current time.
+function downloadIcs(c: { title: string; start: string; where: string }) {
+  const a = document.createElement("a");
+  a.href = icsHref(c);
+  a.download = "interview.ics";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 function icsHref(c: { title: string; start: string; where: string }): string {
   const s = new Date(c.start);
   const e = new Date(s.getTime() + 60 * 60 * 1000);
@@ -31,8 +47,8 @@ function icsHref(c: { title: string; start: string; where: string }): string {
     `DTSTAMP:${f(new Date())}`,
     `DTSTART:${f(s)}`,
     `DTEND:${f(e)}`,
-    `SUMMARY:${c.title}`,
-    `LOCATION:${c.where}`,
+    `SUMMARY:${icsText(c.title)}`,
+    `LOCATION:${icsText(c.where)}`,
     "END:VEVENT",
     "END:VCALENDAR",
   ].join("\r\n");
@@ -95,9 +111,9 @@ export function HomeView({
                 <Link href="/resume" className="btn" style={{ borderColor: "#fff" }}>
                   Review my resume
                 </Link>
-                <a href={icsHref(hero.calendar)} download="interview.ics" className="btn" style={{ background: "transparent", borderColor: "rgba(30,33,64,.22)" }}>
+                <button type="button" onClick={() => downloadIcs(hero.calendar)} className="btn" style={{ background: "transparent", borderColor: "rgba(30,33,64,.22)" }}>
                   Add to calendar
-                </a>
+                </button>
               </>
             ) : null}
             {hero.kind === "offer" ? (
@@ -108,9 +124,13 @@ export function HomeView({
                 disabled={pending}
                 onClick={() =>
                   start(async () => {
-                    const res = await acceptOffer(hero.applicationId);
-                    if (!res.ok) setError(res.error);
-                    else router.refresh();
+                    try {
+                      const res = await acceptOffer(hero.applicationId);
+                      if (!res.ok) setError(res.error);
+                      else router.refresh();
+                    } catch {
+                      setError("We couldn't reach Unisync. Check your connection and try again.");
+                    }
                   })
                 }
               >
@@ -291,7 +311,13 @@ function LogHours({ recent }: { recent: Array<{ id: string; date: string; hours:
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
-            const res = await logHours(date, Number(hours), note);
+            let res;
+            try {
+              res = await logHours(date, Number(hours), note);
+            } catch {
+              setMsg("We couldn't reach Unisync. Check your connection and try again.");
+              return;
+            }
             setMsg(res.ok ? "Logged. Your supervisor will approve it." : res.error);
             if (res.ok) {
               setNote("");

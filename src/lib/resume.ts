@@ -144,6 +144,16 @@ function uniq(list: string[]): string[] {
   return out;
 }
 
+// The student's own words as an entry line, for when Sync's rewrite didn't
+// come back. Fits the saved resume's limit.
+function ownWords(text: string): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= 300) return t;
+  const cut = t.slice(0, 299);
+  const space = cut.lastIndexOf(" ");
+  return `${space > 180 ? cut.slice(0, space) : cut}…`;
+}
+
 export function draftToResume(d: Draft, extra?: { school?: string; email?: string; phone?: string; city?: string }): ResumeData {
   const topic = followupTopic(d);
   const experience: ResumeItem[] = [];
@@ -151,14 +161,19 @@ export function draftToResume(d: Draft, extra?: { school?: string; email?: strin
   for (const e of d.experiences) {
     if (e === "None yet") continue;
     const def = EXPERIENCE_DEFAULTS[e];
+    if (!def) continue;
     if (e === topic && d.followupItem) {
       experience.push({ ...d.followupItem, section: def.item.section, kind: e });
       skills.push(...d.followupSkills);
+    } else if (e === topic && d.followup.trim()) {
+      experience.push({ ...def.item, line: ownWords(d.followup) });
+      skills.push(...def.skills);
     } else {
       experience.push(def.item);
       skills.push(...def.skills);
     }
   }
+  const capstone: ResumeItem | null = d.capstoneItem ?? (d.capstone.trim() ? { title: "Capstone project", line: ownWords(d.capstone) } : null);
   return {
     name: d.name.trim(),
     course: d.course.trim(),
@@ -167,7 +182,7 @@ export function draftToResume(d: Draft, extra?: { school?: string; email?: strin
     phone: extra?.phone,
     city: extra?.city,
     language: d.language,
-    projects: d.capstoneItem ? [{ ...d.capstoneItem, when: d.capstoneItem.when ?? String(new Date().getFullYear()) }] : [],
+    projects: capstone ? [{ ...capstone, when: capstone.when ?? String(new Date().getFullYear()) }] : [],
     experience,
     skills: uniq(skills).slice(0, 10),
     prefs: { places: d.places, minAllowance: d.minAllowance },

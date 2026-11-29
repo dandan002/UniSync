@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Mark } from "@/components/brand";
+import { useDialogFocus } from "@/components/dialog-focus";
 import { Dictate } from "@/components/dictate";
 import { pressProps } from "@/components/motion";
 import { ResumeDoc } from "@/components/resume-doc";
@@ -23,8 +24,10 @@ type Msg = {
   text: string;
   edits?: string[];
   focus?: string;
-  // The resume before this turn's edits, kept for undo.
+  // The resume before and after this turn's edits. Undo is offered only
+  // while the resume still matches "after", so it never wipes later changes.
   before?: ResumeData;
+  after?: ResumeData;
   undone?: boolean;
   error?: string;
   pending?: boolean;
@@ -36,6 +39,23 @@ const KEY = (studentId: string) => `${CHAT_PREFIX}${studentId}`;
 function findLast<T>(list: T[], test: (x: T) => boolean): T | undefined {
   for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i];
   return undefined;
+}
+
+// Same content, whatever the key order (stored JSON comes back reordered).
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    const entries = Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined);
+    return `{${entries
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
+function sameResume(a: ResumeData, b: ResumeData): boolean {
+  return canonical(a) === canonical(b);
 }
 
 function uid(): string {
@@ -63,7 +83,7 @@ function saveChat(studentId: string, msgs: Msg[]) {
   try {
     const kept = msgs.filter((m) => !m.pending).slice(-60);
     const lastEdit = findLast(kept, (m) => !!m.edits?.length && !m.undone)?.id;
-    const slim = kept.map((m) => (m.id === lastEdit ? m : { ...m, before: undefined }));
+    const slim = kept.map((m) => (m.id === lastEdit ? m : { ...m, before: undefined, after: undefined }));
     window.localStorage.setItem(KEY(studentId), JSON.stringify({ msgs: slim }));
   } catch {
     // Private mode or storage full: the chat still works for this visit.
@@ -111,6 +131,7 @@ export function SyncChat({
 
   const review = reviewResume(resume);
   const lastEdited = findLast(msgs, (m) => m.role === "assistant" && !!m.edits?.length && !m.pending);
+  const canUndo = !!lastEdited && !lastEdited.undone && !!lastEdited.before && !!lastEdited.after && sameResume(lastEdited.after, resume);
 
   useEffect(() => {
     if (!busy) saveChat(studentId, msgs);
@@ -123,20 +144,18 @@ export function SyncChat({
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  useEffect(() => {
-    if (!sheet) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setSheet(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [sheet]);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(sheetRef, sheet, () => setSheet(false));
 
   async function send(text: string, pick?: Gap, drop: string[] = []) {
     const message = text.trim().slice(0, LIMITS.message);
-    if (!message || busy) return;
+    if (!message || busy || undoing) return;
     const prior = msgs.filter((m) => !m.pending && !drop.includes(m.id));
+    // Sync only reads the last few turns, and the server refuses a longer list.
     const history: ChatTurn[] = prior
       .filter((m) => !(m.role === "assistant" && m.error && !m.text))
-      .map((m) => ({ role: m.role, text: m.text, ...(m.edits?.length && !m.undone ? { edits: m.edits } : {}) }));
+      .slice(-LIMITS.turns)
+      .map((m) => ({ role: m.role, text: m.text.slice(0, m.role === "user" ? LIMITS.userText : LIMITS.assistantText), ...(m.edits?.length && !m.undone ? { edits: m.edits.slice(0, 12) } : {}) }));
     const focus = findLast(prior, (m) => m.role === "assistant" && !m.error)?.focus;
     const user: Msg = { id: uid(), role: "user", text: message };
     const reply: Msg = { id: uid(), role: "assistant", text: "", edits: [], before: resume, pending: true };
@@ -162,7 +181,7 @@ export function SyncChat({
           break;
         case "done":
           setResume(e.resume);
-          patch((m) => ({ ...m, focus: e.focus }));
+          patch((m) => ({ ...m, focus: e.focus, ...(m.edits?.length ? { after: e.resume } : {}) }));
           break;
         case "error":
           patch((m) => ({ ...m, error: e.message }));
@@ -221,16 +240,23 @@ export function SyncChat({
   }
 
   async function undo(m: Msg) {
-    if (!m.before || undoing) return;
+    if (!m.before || undoing || busy) return;
+    const before = m.before;
     setUndoing(true);
-    const res = await saveResume(m.before);
-    setUndoing(false);
-    if (!res.ok) {
-      setNotice(res.error);
-      return;
+    setNotice("");
+    try {
+      const res = await saveResume(before);
+      if (!res.ok) {
+        setNotice(res.error);
+        return;
+      }
+      setResume(before);
+      setMsgs((list) => list.map((x) => (x.id === m.id ? { ...x, undone: true } : x)));
+    } catch {
+      setNotice("Couldn't undo that. Check your connection and try again.");
+    } finally {
+      setUndoing(false);
     }
-    setResume(m.before);
-    setMsgs((list) => list.map((x) => (x.id === m.id ? { ...x, undone: true } : x)));
   }
 
   function startOver() {
@@ -295,7 +321,7 @@ export function SyncChat({
                       ))}
                       {m.undone ? (
                         <span style={{ fontSize: 13, color: "var(--muted)" }}>Undone</span>
-                      ) : m.id === lastEdited?.id && m.before && !busy ? (
+                      ) : m.id === lastEdited?.id && canUndo && !busy ? (
                         <button type="button" className="link-btn" style={{ height: 28, fontSize: 13 }} disabled={undoing} onClick={() => void undo(m)}>
                           {undoing ? "Undoing…" : "Undo"}
                         </button>
@@ -349,7 +375,7 @@ export function SyncChat({
               }}
             />
             <Dictate compact lang={resume.language === "English" ? "en-PH" : "fil-PH"} onText={(t) => setInput((v) => `${v} ${t}`.trim())} />
-            <motion.button type="submit" className="icon-btn" aria-label="Send" disabled={busy || !input.trim()} {...pressProps} style={{ width: 48, height: 48, background: input.trim() && !busy ? "var(--primary)" : "var(--line)", border: 0, color: "var(--ink)" }}>
+            <motion.button type="submit" className="icon-btn" aria-label="Send" disabled={busy || undoing || !input.trim()} {...pressProps} style={{ width: 48, height: 48, background: input.trim() && !busy ? "var(--primary)" : "var(--line)", border: 0, color: "var(--ink)" }}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
@@ -382,7 +408,7 @@ export function SyncChat({
         {sheet ? (
           <>
             <motion.button key="scrim" type="button" aria-label="Close resume" className="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSheet(false)} />
-            <motion.div key="sheet" role="dialog" aria-modal="true" aria-label="Your resume" className="drawer" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ type: "spring", stiffness: 320, damping: 30 }}>
+            <motion.div key="sheet" ref={sheetRef} role="dialog" aria-modal="true" aria-label="Your resume" className="drawer" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ type: "spring", stiffness: 320, damping: 30 }}>
               <div className="flex items-center justify-between px-5 py-3" style={{ borderBottom: "1px solid var(--line)" }}>
                 <span style={{ fontWeight: 600 }}>Your resume</span>
                 <button type="button" className="icon-btn" aria-label="Close" onClick={() => setSheet(false)}>

@@ -13,7 +13,7 @@ import { ResumeDoc } from "@/components/resume-doc";
 import { AgreeLine } from "@/components/site-footer";
 import { SyncChat } from "@/components/sync-chat";
 import { refreshMatches, saveOnboarding, type MatchSummary } from "@/lib/actions/student";
-import { clearDraft, clearPendingSave, hasDraft, hasPendingSave, loadDraft, markPendingSave, REFINING_KEY, saveDraft } from "@/lib/draft";
+import { clearDraft, clearPendingSave, hasDraft, hasPendingSave, loadDraft, markPendingSave, pendingSave, REFINING_KEY, saveDraft } from "@/lib/draft";
 import { allowanceLabel, firstName, spell } from "@/lib/format";
 import {
   ALLOWANCES,
@@ -74,10 +74,16 @@ export function Flow() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<MatchSummary | null>(null);
-  const [chat, setChat] = useState<{ resume: ResumeData; studentId: string } | null>(null);
+  const [chat, setChat] = useState<{ resume: ResumeData; studentId: string; kept: boolean } | null>(null);
   const [finalResume, setFinalResume] = useState<ResumeData | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savingRef = useRef(false);
+  // The draft as of the latest update, for code that runs after an await.
+  const latest = useRef(d);
+  // Sync rewrites still on their way. The save waits for them, and once the
+  // save starts, late ones are dropped so they can't bring the draft back.
+  const rewrites = useRef(new Set<Promise<void>>());
+  const sealed = useRef(false);
 
   // Reloaded mid-chat: the draft is gone but the resume is saved, so continue there.
   useEffect(() => {
@@ -93,16 +99,23 @@ export function Flow() {
   }, [router]);
 
   // Signed in with a save pending (just verified a code, or reloaded during
-  // sign-in): save without waiting for another tap.
+  // sign-in): save without waiting for another tap, but only into the account
+  // the code went to. Anyone else signed in on this device taps Save.
   useEffect(() => {
-    if (isSignedIn && step === TOTAL && hasPendingSave()) void finish();
-    // finish reads the latest draft from this render; rerun only on these.
+    if (!isSignedIn || !user || step !== TOTAL) return;
+    const pending = pendingSave();
+    if (!pending) return;
+    const mine = [...user.emailAddresses.map((e) => e.emailAddress), ...user.phoneNumbers.map((p) => p.phoneNumber)].map((x) => x.trim().toLowerCase());
+    if (mine.includes(pending.id)) void finish();
+    else clearPendingSave();
+    // finish reads the latest draft from a ref; rerun only on these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSignedIn, step]);
+  }, [isSignedIn, user?.id, step]);
 
-  const update = useCallback((patch: Partial<Draft>) => {
+  const update = useCallback((patch: Partial<Draft> | ((prev: Draft) => Partial<Draft>)) => {
     setD((prev) => {
-      const next = { ...prev, ...patch };
+      const next = { ...prev, ...(typeof patch === "function" ? patch(prev) : patch) };
+      latest.current = next;
       saveDraft(next);
       return next;
     });
@@ -122,7 +135,13 @@ export function Flow() {
     }
   }
 
-  async function runSync(kind: "project" | "experience") {
+  function runSync(kind: "project" | "experience") {
+    const job = rewrite(kind);
+    rewrites.current.add(job);
+    void job.finally(() => rewrites.current.delete(job));
+  }
+
+  async function rewrite(kind: "project" | "experience") {
     const answer = kind === "project" ? d.capstone : d.followup;
     if (answer.trim().length < 3) return;
     const set = kind === "project" ? setCapSync : setFupSync;
@@ -141,16 +160,19 @@ export function Flow() {
       });
       if (!res.ok) throw new Error("sync failed");
       const out = (await res.json()) as { title: string; line: string; skills: string[] };
+      if (sealed.current) return;
       const item: ResumeItem = { title: out.title, line: out.line };
       if (kind === "project") update({ capstoneItem: item, capstoneSkills: out.skills });
       else update({ followupItem: item, followupSkills: out.skills });
     } catch {
+      if (sealed.current) return;
       // Keep the student's own words if Sync can't help.
       const item: ResumeItem = { title: kind === "project" ? "Capstone project" : (topic ?? "Experience"), line: answer.trim() };
       if (kind === "project") update({ capstoneItem: item });
       else update({ followupItem: item });
+    } finally {
+      set("done");
     }
-    set("done");
   }
 
   function next() {
@@ -187,6 +209,16 @@ export function Flow() {
     savingRef.current = true;
     setSaving(true);
     setError("");
+    // Let a Sync rewrite that's still running land first, for up to a few
+    // seconds. Past that, the student's own words are saved instead.
+    if (rewrites.current.size) {
+      await Promise.race([Promise.allSettled([...rewrites.current]), new Promise((r) => setTimeout(r, 8_000))]);
+    }
+    sealed.current = true;
+    const draft = latest.current;
+    // The number the code went to, even if the page reloaded mid-sign-in.
+    const pending = pendingSave();
+    const tel = channel === "phone" && phone ? toE164(phone) : pending?.channel === "phone" ? pending.id : undefined;
     let res;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -197,26 +229,27 @@ export function Flow() {
       res = await Promise.race([
         saveOnboarding(
           {
-            course: d.course,
-            name: d.name,
-            language: d.language,
-            capstone: d.capstone,
-            capstoneItem: d.capstoneItem,
-            capstoneSkills: d.capstoneSkills,
-            experiences: d.experiences,
-            followup: d.followup,
-            followupItem: d.followupItem,
-            followupSkills: d.followupSkills,
-            places: d.places,
-            minAllowance: d.minAllowance,
+            course: draft.course,
+            name: draft.name,
+            language: draft.language,
+            capstone: draft.capstone,
+            capstoneItem: draft.capstoneItem,
+            capstoneSkills: draft.capstoneSkills,
+            experiences: draft.experiences,
+            followup: draft.followup,
+            followupItem: draft.followupItem,
+            followupSkills: draft.followupSkills,
+            places: draft.places,
+            minAllowance: draft.minAllowance,
           },
-          channel === "phone" && phone ? toE164(phone) : undefined,
+          tel,
         ),
         tooSlow,
       ]);
     } catch {
       // Never reached the server or lost the answer. Keep the pending save so
       // a reload tries again by itself.
+      sealed.current = false;
       savingRef.current = false;
       setSaving(false);
       setError("We couldn't reach Unisync. Check your connection, then tap Save my resume.");
@@ -227,14 +260,15 @@ export function Flow() {
     savingRef.current = false;
     setSaving(false);
     if (!res.ok) {
+      sealed.current = false;
       clearPendingSave();
       setError(res.error);
       return;
     }
     clearDraft();
-    const { resume: saved, studentId, ...matches } = res.data;
+    const { resume: saved, studentId, kept, ...matches } = res.data;
     setResult(matches);
-    setChat({ resume: saved, studentId });
+    setChat({ resume: saved, studentId, kept });
     setRefining(true);
     setDir(1);
     setStep(REFINE);
@@ -298,6 +332,7 @@ export function Flow() {
 
       {step === REFINE && chat ? (
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 260, damping: 28 }} style={{ paddingTop: 24 }}>
+          {chat.kept ? <KeptNotice /> : null}
           <SyncChat studentId={chat.studentId} initial={chat.resume} firstName={firstName(chat.resume.name)} fresh top={112} onDone={ready} />
         </motion.div>
       ) : (
@@ -330,6 +365,7 @@ export function Flow() {
                         onClick={() => {
                           clearDraft();
                           setD(EMPTY_DRAFT);
+                          latest.current = EMPTY_DRAFT;
                           go(1, 1);
                         }}
                       >
@@ -387,7 +423,7 @@ export function Flow() {
                       placeholder="Inventory system para sa school canteen. Ako yung gumawa ng database, 4 kami sa team."
                       onChange={(e) => update({ capstone: e.target.value, capstoneItem: null })}
                     />
-                    <Dictate lang={d.language === "English" ? "en-PH" : "fil-PH"} onText={(t) => update({ capstone: `${d.capstone} ${t}`.trim(), capstoneItem: null })} />
+                    <Dictate lang={d.language === "English" ? "en-PH" : "fil-PH"} onText={(t) => update((p) => ({ capstone: `${p.capstone} ${t}`.trim(), capstoneItem: null }))} />
                   </>
                 ) : null}
 
@@ -431,7 +467,7 @@ export function Flow() {
                       placeholder={topic === "Club officer" ? "Treasurer ako ng IT Society. Nag-collect ng fees from mga 120 members, tapos monthly report sa Google Sheets." : "Tell Sync in your own words."}
                       onChange={(e) => update({ followup: e.target.value, followupItem: null })}
                     />
-                    <Dictate lang={d.language === "English" ? "en-PH" : "fil-PH"} onText={(t) => update({ followup: `${d.followup} ${t}`.trim(), followupItem: null })} />
+                    <Dictate lang={d.language === "English" ? "en-PH" : "fil-PH"} onText={(t) => update((p) => ({ followup: `${p.followup} ${t}`.trim(), followupItem: null }))} />
                   </>
                 ) : null}
 
@@ -480,7 +516,7 @@ export function Flow() {
                           Add your number so you can come back and companies can reach you.
                         </p>
                         <PhoneCapture channel={channel} onPhone={setPhone}>
-                          <CodeAuth key={channel} channel={channel} fullName={d.name} onVerifying={markPendingSave} onDone={() => finish()} submitLabel={channel === "phone" ? "Text me a code" : "Email me a code"} />
+                          <CodeAuth key={channel} channel={channel} fullName={d.name} onVerifying={(id) => markPendingSave(id, channel)} onFailed={clearPendingSave} onDone={() => finish()} submitLabel={channel === "phone" ? "Text me a code" : "Email me a code"} />
                         </PhoneCapture>
                         <div className="flex items-center gap-3" style={{ fontSize: 14, color: "var(--faint)" }}>
                           <span className="hairline flex-1" />
@@ -585,6 +621,15 @@ export function Flow() {
         </div>
       )}
     </div>
+  );
+}
+
+// A student who already had a resume keeps it; these answers weren't added.
+function KeptNotice() {
+  return (
+    <p role="status" className="mx-auto m-0 max-w-[720px] px-6 pb-3" style={{ fontSize: 15, lineHeight: 1.5, color: "var(--muted)" }}>
+      You already had a resume, so we kept it and didn&apos;t add these answers. Sync will help you improve it.
+    </p>
   );
 }
 

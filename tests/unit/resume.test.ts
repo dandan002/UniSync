@@ -14,6 +14,21 @@ describe("resume building", () => {
     expect(followupTopic({ experiences: ["Family business", "Club officer"] })).toBe("Family business");
   });
 
+  it("keeps the student's own words when Sync's rewrite never came back", () => {
+    const r = draftToResume({
+      ...EMPTY_DRAFT,
+      course: "BS Information Technology",
+      name: "Bea Santos",
+      capstone: "  Inventory system para sa canteen,   4 kami sa team ",
+      experiences: ["Part-time job"],
+      followup: "Cashier sa 7-Eleven tuwing weekend",
+    });
+    expect(r.projects[0]).toMatchObject({ title: "Capstone project", line: "Inventory system para sa canteen, 4 kami sa team" });
+    expect(r.experience[0]).toMatchObject({ title: "Part-time job", line: "Cashier sa 7-Eleven tuwing weekend", kind: "Part-time job" });
+    const long = draftToResume({ ...EMPTY_DRAFT, name: "B", capstone: "word ".repeat(150) });
+    expect(long.projects[0]!.line.length).toBeLessThanOrEqual(300);
+  });
+
   it("turns a finished draft into a resume", () => {
     const r = draftToResume(
       {

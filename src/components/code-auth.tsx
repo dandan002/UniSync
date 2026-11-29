@@ -36,6 +36,7 @@ export function CodeAuth({
   initial = "",
   fullName,
   onVerifying,
+  onFailed,
   onDone,
   submitLabel,
   autoFocus,
@@ -43,8 +44,10 @@ export function CodeAuth({
   channel: Channel;
   initial?: string;
   fullName?: string;
-  // Called as the code is submitted, before the session exists.
-  onVerifying?: () => void;
+  // Called with the email or phone as the code is submitted, before the
+  // session exists, and again if the code doesn't sign anyone in.
+  onVerifying?: (identifier: string) => void;
+  onFailed?: () => void;
   onDone: () => void | Promise<void>;
   submitLabel?: string;
   autoFocus?: boolean;
@@ -104,12 +107,14 @@ export function CodeAuth({
     if (!signInState.isLoaded || !signUpState.isLoaded || code.trim().length < 6) return;
     setBusy(true);
     setError("");
-    onVerifying?.();
+    onVerifying?.(identifier);
+    let signedIn = false;
     try {
       if (mode === "signin") {
         const res = await signInState.signIn.attemptFirstFactor({ strategy: channel === "phone" ? "phone_code" : "email_code", code: code.trim() });
         if (res.status !== "complete" || !res.createdSessionId) throw new Error("Finish the remaining steps to sign in.");
         await signInState.setActive({ session: res.createdSessionId });
+        signedIn = true;
       } else {
         const res =
           channel === "phone"
@@ -122,9 +127,11 @@ export function CodeAuth({
           throw new Error(missing.length ? `We couldn't finish creating your account (missing: ${missing.join(", ")}).` : "We couldn't finish creating your account. Try again.");
         }
         await signUpState.setActive({ session: res.createdSessionId });
+        signedIn = true;
       }
       await onDone();
     } catch (err) {
+      if (!signedIn) onFailed?.();
       setError(message(err));
       setBusy(false);
     }
