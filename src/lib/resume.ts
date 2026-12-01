@@ -1,3 +1,4 @@
+import type { ImportedResume } from "@/lib/import/shared";
 import type { ResumeData, ResumeItem } from "@/lib/types";
 
 // Starter skills by course, shown the moment a student names their course.
@@ -106,6 +107,8 @@ export type Draft = {
   followupSkills: string[];
   places: string[];
   minAllowance: number;
+  // A resume the student uploaded instead of answering, read by Sync.
+  imported: ImportedResume | null;
   updatedAt: number;
 };
 
@@ -124,6 +127,7 @@ export const EMPTY_DRAFT: Draft = {
   followupSkills: [],
   places: [],
   minAllowance: 0,
+  imported: null,
   updatedAt: 0,
 };
 
@@ -174,17 +178,24 @@ export function draftToResume(d: Draft, extra?: { school?: string; email?: strin
     }
   }
   const capstone: ResumeItem | null = d.capstoneItem ?? (d.capstone.trim() ? { title: "Capstone project", line: ownWords(d.capstone) } : null);
+  const projects = capstone ? [{ ...capstone, when: capstone.when ?? String(new Date().getFullYear()) }] : [];
+  // An uploaded resume fills each part it has; the answers fill the rest.
+  // The school on the student's account wins over the one in the file.
+  const im = d.imported;
+  const fromFile = im?.skills.length ? [...im.skills, ...(im.projects.length ? [] : d.capstoneSkills)] : null;
   return {
     name: d.name.trim(),
     course: d.course.trim(),
-    school: extra?.school,
+    school: extra?.school ?? im?.school,
     email: extra?.email,
     phone: extra?.phone,
-    city: extra?.city,
+    city: extra?.city ?? im?.city,
     language: d.language,
-    projects: capstone ? [{ ...capstone, when: capstone.when ?? String(new Date().getFullYear()) }] : [],
-    experience,
-    skills: uniq(skills).slice(0, 10),
+    ...(im?.availability ? { availability: im.availability } : {}),
+    ...(im?.summary ? { summary: im.summary } : {}),
+    projects: im?.projects.length ? im.projects : projects,
+    experience: im?.experience.length ? im.experience : experience,
+    skills: fromFile ? uniq(fromFile).slice(0, 14) : uniq(skills).slice(0, 10),
     prefs: { places: d.places, minAllowance: d.minAllowance },
   };
 }

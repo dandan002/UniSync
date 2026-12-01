@@ -13,6 +13,7 @@ import { ResumeDoc } from "@/components/resume-doc";
 import { AgreeLine } from "@/components/site-footer";
 import { SyncChat } from "@/components/sync-chat";
 import { refreshMatches, saveOnboarding, type MatchSummary } from "@/lib/actions/student";
+import type { ImportResult } from "@/lib/import/shared";
 import { clearDraft, clearPendingSave, hasDraft, hasPendingSave, loadDraft, markPendingSave, pendingSave, REFINING_KEY, saveDraft } from "@/lib/draft";
 import { allowanceLabel, firstName, spell } from "@/lib/format";
 import {
@@ -29,6 +30,7 @@ import {
   type Experience,
 } from "@/lib/resume";
 import type { ResumeData, ResumeItem } from "@/lib/types";
+import { ImportedNotice, ResumeUpload } from "./upload";
 
 const TOTAL = 8;
 // After the questions: 9 is the Sync chat, 10 is "You're ready".
@@ -50,6 +52,8 @@ function setRefining(on: boolean) {
 function firstStep(draft: Draft): number {
   // Reloaded while signing in to save: go straight back to the save step.
   if (hasPendingSave() && draft.name) return TOTAL;
+  // "Upload it" on the landing page: the upload sits on the first question.
+  if (new URLSearchParams(window.location.search).get("upload") === "1") return 1;
   if (hasDraft(draft) && draft.name) return 0;
   const resumeAt = Math.min(Math.max(draft.last, 1), TOTAL);
   return draft.course ? Math.max(resumeAt, 2) : 1;
@@ -175,22 +179,33 @@ export function Flow() {
     }
   }
 
+  // Questions that don't apply: the follow-up without an activity to ask
+  // about, and whatever an uploaded resume already covers.
+  function skipped(s: number): boolean {
+    if (s === 4) return !!d.imported?.projects.length;
+    if (s === 5) return !!d.imported?.experience.length;
+    if (s === 6) return !topic || !!d.imported?.experience.length;
+    return false;
+  }
+
   function next() {
     if (step === 4 && d.capstone.trim()) void runSync("project");
     if (step === 6 && d.followup.trim()) void runSync("experience");
-    if (step === 5 && !topic) {
-      go(7, 1);
-      return;
-    }
-    go(Math.min(step + 1, TOTAL), 1);
+    let to = step + 1;
+    while (to < TOTAL && skipped(to)) to++;
+    go(Math.min(to, TOTAL), 1);
   }
 
   function back() {
-    if (step === 7 && !topic) {
-      go(5, -1);
-      return;
-    }
-    go(Math.max(step - 1, 1), -1);
+    let to = step - 1;
+    while (to > 1 && skipped(to)) to--;
+    go(Math.max(to, 1), -1);
+  }
+
+  // Sync read an uploaded resume: fill in what it found and stay on the
+  // course question so the student can check it.
+  function readUpload(r: ImportResult) {
+    update((prev) => ({ imported: r.imported, course: r.course || prev.course, name: r.name || prev.name }));
   }
 
   const canNext =
@@ -241,6 +256,7 @@ export function Flow() {
             followupSkills: draft.followupSkills,
             places: draft.places,
             minAllowance: draft.minAllowance,
+            imported: draft.imported,
           },
           tel,
         ),
@@ -386,8 +402,11 @@ export function Flow() {
                         </button>
                       ))}
                     </div>
+                    {d.imported ? <ImportedNotice imported={d.imported} full onRemove={() => update({ imported: null })} /> : <ResumeUpload onRead={readUpload} />}
                   </>
                 ) : null}
+
+                {step >= 2 && step <= TOTAL && d.imported ? <ImportedNotice imported={d.imported} onRemove={() => update({ imported: null })} /> : null}
 
                 {step === 2 ? (
                   <>
@@ -659,13 +678,16 @@ function LivePaper({ d, answered, capSync, fupSync }: { d: Draft; answered: numb
   const r = draftToResume(d);
   const skills = r.skills.length ? r.skills : skillsForCourse(d.course);
   const lead = r.experience;
+  // From an uploaded resume: show what Sync read right away.
+  const fileProjects = d.imported?.projects.length ? r.projects : null;
+  const fileExperience = !!d.imported?.experience.length;
   return (
     <aside aria-label="Your resume, live" className="relative hidden min-w-0 max-w-[480px] min-[1000px]:block" style={{ flex: "1 1 400px" }}>
       <div aria-hidden="true" className="absolute rounded-xl" style={{ inset: "24px -16px -16px 24px", background: "var(--surface)" }} />
       <div className="card relative flex min-h-[520px] flex-col gap-4 p-10" style={{ boxSizing: "border-box" }}>
         <div className="flex items-center justify-between">
           <span style={{ fontSize: 13, fontWeight: 600, color: "var(--accent)" }}>Your resume</span>
-          <span style={{ fontSize: 13, color: "var(--muted)" }}>Updates as you answer</span>
+          <span style={{ fontSize: 13, color: "var(--muted)" }}>{d.imported ? "Read from your file" : "Updates as you answer"}</span>
         </div>
         {r.name ? (
           <span key={r.name.length > 0 ? "n" : "x"} className="display pop" style={{ fontSize: 30 }}>
@@ -676,13 +698,21 @@ function LivePaper({ d, answered, capSync, fupSync }: { d: Draft; answered: numb
             Your name
           </span>
         )}
-        <span style={{ fontSize: 16, fontWeight: 500, color: r.course ? "var(--ink)" : "var(--ghost)" }}>{r.course || "Your course"}</span>
+        <span style={{ fontSize: 16, fontWeight: 500, color: r.course ? "var(--ink)" : "var(--ghost)" }}>{[r.course || "Your course", d.imported ? r.school : ""].filter(Boolean).join(" · ")}</span>
         <span style={{ height: 2, background: "var(--ink)" }} />
+        {d.imported && r.summary ? (
+          <span className="pop" style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.5 }}>
+            {r.summary}
+          </span>
+        ) : null}
 
         <div className="flex flex-col gap-2">
           <span className="eyebrow">Projects</span>
-          {capSync === "writing" && !d.capstoneItem ? <Writing /> : null}
-          {d.capstoneItem ? (
+          {fileProjects ? (
+            fileProjects.map((p, i) => <PaperEntry key={`${p.title}-${i}`} item={p} />)
+          ) : null}
+          {!fileProjects && capSync === "writing" && !d.capstoneItem ? <Writing /> : null}
+          {fileProjects ? null : d.capstoneItem ? (
             <div className="pop flex flex-col gap-0.5">
               <span style={{ fontWeight: 600 }}>{d.capstoneItem.title}</span>
               <span style={{ fontSize: 14, color: "var(--muted)" }}>{d.capstoneItem.line}</span>
@@ -697,14 +727,9 @@ function LivePaper({ d, answered, capSync, fupSync }: { d: Draft; answered: numb
 
         <div className="flex flex-col gap-2">
           <span className="eyebrow">Experience</span>
-          {fupSync === "writing" && !d.followupItem ? <Writing /> : null}
-          {lead.length && answered >= 5 ? (
-            lead.map((e, i) => (
-              <div key={`${e.title}-${i}`} className="pop flex flex-col gap-0.5">
-                <span style={{ fontWeight: 600 }}>{e.title}</span>
-                <span style={{ fontSize: 14, color: "var(--muted)" }}>{e.line}</span>
-              </div>
-            ))
+          {!fileExperience && fupSync === "writing" && !d.followupItem ? <Writing /> : null}
+          {lead.length && (fileExperience || answered >= 5) ? (
+            lead.map((e, i) => <PaperEntry key={`${e.title}-${i}`} item={e} />)
           ) : (
             <>
               <span className="sk" style={{ width: "60%" }} />
@@ -732,6 +757,20 @@ function LivePaper({ d, answered, capSync, fupSync }: { d: Draft; answered: numb
         ) : null}
       </div>
     </aside>
+  );
+}
+
+function PaperEntry({ item }: { item: ResumeItem }) {
+  return (
+    <div className="pop flex flex-col gap-0.5">
+      <span style={{ fontWeight: 600 }}>{item.title}</span>
+      {item.line ? <span style={{ fontSize: 14, color: "var(--muted)" }}>{item.line}</span> : null}
+      {item.bullets?.length ? (
+        <span style={{ fontSize: 13, color: "var(--faint)" }}>
+          + {item.bullets.length} {item.bullets.length === 1 ? "detail" : "details"}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
