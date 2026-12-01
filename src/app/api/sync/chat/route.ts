@@ -3,6 +3,7 @@ import { ChatRequest, LIMITS, type ChatEvent } from "@/lib/agent/chat";
 import { runAgent } from "@/lib/agent/run";
 import { scriptedTurn } from "@/lib/agent/scripted";
 import { loadResume, persistResume } from "@/lib/data";
+import { sameOrigin } from "@/lib/http";
 import { allow } from "@/lib/limit";
 import { anthropic } from "@/lib/sync";
 import type { ResumeData } from "@/lib/types";
@@ -20,18 +21,6 @@ function fail(status: number, error: string) {
   return Response.json({ error }, { status, headers: { "cache-control": "no-store" } });
 }
 
-// Browsers send Origin on cross-site POSTs. JSON-only also forces a CORS
-// preflight, which this route never approves.
-function sameOrigin(req: Request): boolean {
-  const origin = req.headers.get("origin");
-  if (!origin) return true;
-  try {
-    return new URL(origin).host === req.headers.get("host");
-  } catch {
-    return false;
-  }
-}
-
 let warned = false;
 async function takeTurn(viewer: Viewer): Promise<"ok" | "burst" | "daily"> {
   const { data, error } = await viewer.supabase.rpc("take_sync_turn");
@@ -47,6 +36,7 @@ async function takeTurn(viewer: Viewer): Promise<"ok" | "burst" | "daily"> {
 }
 
 export async function POST(req: Request) {
+  // JSON-only also forces a CORS preflight, which this route never approves.
   if (!sameOrigin(req)) return fail(403, "Cross-site requests aren't allowed.");
   // The media type itself, not a parameter: "text/plain; x=application/json"
   // would skip the CORS preflight.

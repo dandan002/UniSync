@@ -22,6 +22,10 @@ const sections: LegalSection[] = [
           <li>Your resume: projects, experience, skills, summary, city, when you can start, your school, and the email or mobile number you add.</li>
           <li>The email address or mobile number you sign in with.</li>
           <li>What you tell Sync in chat.</li>
+          <li>
+            A resume you upload instead of answering the first questions. Sync reads the file once and we don&apos;t store it. We keep only what Sync copies from it into your draft, and we leave out
+            personal details such as your birthday, age, civil status, religion, photo, home address, ID numbers and references, plus the contact details in the file.
+          </li>
           <li>School forms you upload, such as parent consent, a medical certificate, orientation and your training plan. A medical certificate can include health information, which the Data Privacy Act treats as sensitive personal information.</li>
           <li>Applications, saved jobs, interviews, offers, messages with companies, and the hours you log with their notes.</li>
         </ul>
@@ -129,7 +133,7 @@ const sections: LegalSection[] = [
       <>
         <p>
           Sync, the resume assistant, uses Claude models from Anthropic. When you answer a question or chat with Sync, we send your answer, your resume and the recent conversation to Anthropic so Sync can
-          reply and update your resume. Under Anthropic&apos;s commercial terms, this data isn&apos;t used to train its models.
+          reply and update your resume. If you upload a resume, we send the file to Anthropic so Sync can read it. Under Anthropic&apos;s commercial terms, this data isn&apos;t used to train its models.
         </p>
         <p>
           Sync is instructed to write only what you tell it, and Unisync checks its edits before they&apos;re saved. It can still make mistakes, so read every line before you apply. Don&apos;t share

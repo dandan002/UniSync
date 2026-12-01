@@ -1,5 +1,6 @@
 "use client";
 
+import { ImportedSchema } from "@/lib/import/shared";
 import { EMPTY_DRAFT, type Draft } from "@/lib/resume";
 
 // The onboarding draft lives on this device until the student saves it.
@@ -9,7 +10,10 @@ export function loadDraft(): Draft {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) return { ...EMPTY_DRAFT };
-    return { ...EMPTY_DRAFT, ...(JSON.parse(raw) as Partial<Draft>) };
+    const d = { ...EMPTY_DRAFT, ...(JSON.parse(raw) as Partial<Draft>) };
+    // An uploaded resume is shown as-is, so drop one that's been damaged.
+    if (d.imported && !ImportedSchema.safeParse(d.imported).success) d.imported = null;
+    return d;
   } catch {
     return { ...EMPTY_DRAFT };
   }

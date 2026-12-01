@@ -7,6 +7,7 @@ import { ApplicationSentEmail, NewApplicantEmail, ResumeReadyEmail } from "@/lib
 import { mailAfter } from "@/lib/email/notify";
 import { sendEmail } from "@/lib/email/send";
 import { allowanceLabel, firstName } from "@/lib/format";
+import { ImportedSchema } from "@/lib/import/shared";
 import { whyRecommend } from "@/lib/match";
 import { draftToResume, EMPTY_DRAFT, EXPERIENCES, normalizeResume, type Draft } from "@/lib/resume";
 import { ItemSchema, ResumeSchema } from "@/lib/resume-schema";
@@ -39,6 +40,8 @@ const DraftSchema = z.object({
   followupSkills: z.array(z.string().max(40)).max(8),
   places: z.array(z.string().max(40)).max(12),
   minAllowance: z.number().int().min(0).max(100000),
+  // A resume the student uploaded, as Sync read it.
+  imported: ImportedSchema.nullable().optional(),
 });
 
 // The number the student signed up with, in E.164 ("+639171234567").

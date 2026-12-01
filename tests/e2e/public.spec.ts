@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { docx, SAMPLE_RESUME } from "../helpers/docx";
 
 test("landing: pick a course and start the chat @phone", async ({ page }) => {
   await page.goto("/");
@@ -56,6 +57,51 @@ test("onboarding: eight questions build the resume live", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Welcome back, Ana." })).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Save your resume." })).toBeVisible();
+});
+
+test("onboarding: upload a resume instead of answering @phone", async ({ page }, info) => {
+  await page.goto("/start?upload=1");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "What's your course?" })).toBeVisible();
+  const file = page.getByLabel("Resume file");
+
+  // Files are checked by their contents, not their name.
+  await file.setInputFiles({ name: "resume.pdf", mimeType: "application/pdf", buffer: Buffer.from("these are just notes, not a resume") });
+  await expect(page.getByRole("alert").filter({ hasText: "Upload a PDF, a Word file (.docx) or a photo" })).toBeVisible();
+
+  await file.setInputFiles({ name: "juan.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: docx(SAMPLE_RESUME) });
+  const notice = page.getByRole("status").filter({ hasText: "Using juan.docx" });
+  await expect(notice).toBeVisible({ timeout: 45_000 });
+  await expect(notice).toContainText(/birthday|civil status|religion/);
+  await expect(page.getByLabel("What's your course?")).toHaveValue(/Information Technology/);
+  if (info.project.name === "desktop") {
+    const paper = page.getByLabel("Your resume, live");
+    await expect(paper.getByText("Barangay Health Records System")).toBeVisible();
+    await expect(paper.getByText(/Jollibee/)).toBeVisible();
+    await expect(paper).not.toContainText("Roman Catholic");
+  }
+  const next = page.getByRole("button", { name: "Next", exact: true });
+  await next.click();
+
+  await expect(page.getByLabel("What's your full name?")).toHaveValue("Juan Dela Cruz");
+  await next.click();
+  await page.getByRole("radio", { name: "Taglish" }).click();
+  await next.click();
+
+  // The resume covered the capstone and activities, so those questions are skipped.
+  await expect(page.getByRole("heading", { name: "Where can you intern?" })).toBeVisible();
+  await page.getByRole("button", { name: "Calamba" }).click();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Save your resume." })).toBeVisible();
+
+  // Going back skips them too, and removing the upload brings them back.
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("heading", { name: "Which language do you prefer?" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove" }).click();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "What did you build for your capstone?" })).toBeVisible();
 });
 
 test("sign-in: code form and demo accounts", async ({ page }) => {

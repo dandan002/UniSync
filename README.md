@@ -16,6 +16,15 @@ Built with Next.js 16, Supabase (Postgres, row-level security, Storage), Clerk (
 
 Sync (`/api/sync`) rewrites Taglish answers into English resume lines with `claude-haiku-5-5` and structured output. Without `ANTHROPIC_API_KEY`, or if the call fails, it falls back to a rule-based rewrite.
 
+### Uploading a resume
+
+Students who already have a resume can upload it on the first question of `/start` (or from "Upload it" on the landing page) instead of answering. `/api/sync/import` (`src/lib/import`) accepts a PDF, a Word file (.docx) or a photo, up to 4 MB, and Sync copies it into Unisync's format with `claude-opus-5-5` and structured output: name, course ("BS Information Technology"), school, city, summary, projects and experience with bullets, and skills. The draft fills in, the live resume shows what was read, and the questions the file already answers (capstone and activities) are skipped. The student still confirms their course and name, picks a language and sets preferences, then saves, and the Sync chat takes it from there.
+
+- **Nothing personal that matching never uses:** birthday, age, gender, civil status, religion, nationality, height, weight, photo, parents, home address, government ID numbers and references are left out, and the student is told which ones. Email, phone and links are left out too; the account supplies contact details.
+- **The file isn't stored.** It's read in memory for that one request.
+- **Guards:** same-origin requests only, six uploads per 10 minutes and 30 a day per IP, a 4 MB cap, file types checked by their bytes, PDFs over 10 pages or with a password refused, Word files read without a dependency and capped at 4 MB of text so a zip bomb can't inflate, and the document treated as data, never instructions. What comes back is cleaned, capped and checked again (`ImportedSchema`) when the draft is saved. Phones shrink large photos before uploading.
+- **Without `ANTHROPIC_API_KEY`:** Word files are read with rules (`parse-text.ts`); PDFs and photos get a message to upload a Word file or answer the questions.
+
 ### Sync chat
 
 Once the student has answered the quick questions and saved, Sync becomes a chat (`/api/sync/chat`, `src/lib/agent`). A checklist in `src/lib/review.ts` finds the weak spots (stock placeholder entries, entries without specifics or numbers, missing dates, skills, summary, city and start date) and scores the resume. Sync works through that list one question at a time, in English, Filipino or Taglish, and edits the resume as the student answers: titles like "Cashier, 7-Eleven", a one-line description, and two to four bullets with the student's own numbers. The resume and strength score update live, every change shows as a chip, and the latest change can be undone. Students can come back any time from Improve with Sync on `/resume`.

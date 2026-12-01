@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Mark } from "@/components/brand";
@@ -112,6 +113,11 @@ export function Hero() {
                 Free for students. No account needed to start.
               </span>
             </form>
+          </Reveal>
+          <Reveal i={3} blur y={28}>
+            <span style={{ fontSize: 15, color: "var(--muted)" }}>
+              Already have a resume? <Link href="/start?upload=1">Upload it</Link> and Sync fills in the rest.
+            </span>
           </Reveal>
         </div>
 
